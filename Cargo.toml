@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[workspace.dependencies]
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+thiserror = "2"
+rust_xlsxwriter = "0.99"

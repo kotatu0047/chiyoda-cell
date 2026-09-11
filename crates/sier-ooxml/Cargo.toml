@@ -1,0 +1,15 @@
+[package]
+name = "sier-ooxml"
+version = "0.1.0"
+description = "xlsx (Open XML) の読み書き。未対応の要素も壊さずに書き戻す保持型ラウンドトリップ"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+zip.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# テスト用の xlsx を生成するためだけに使う
+rust_xlsxwriter.workspace = true
