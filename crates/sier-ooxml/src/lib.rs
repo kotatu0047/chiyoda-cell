@@ -1,10 +1,24 @@
 //! xlsx（Open XML）の読み書き。
 //!
-//! 計画書 §6.2 の保持型ラウンドトリップを担う。現段階はパッケージ層（[`Package`]）のみで、
-//! セル・書式・結合などの読み取りは今後この上に追加する。
+//! 計画書 §6.2 の保持型ラウンドトリップを担う。
+//! - [`Package`]: zip コンテナ。変更していないパーツは圧縮済みのまま書き戻す
+//! - [`Workbook`] / [`Worksheet`]: シート一覧・列幅・行高・セルの値など（読み取りのみ）
+//! - [`drawing`] / [`geometry`]: 図形・画像と、その形の計算（読み取りのみ）
 
+pub mod color;
+pub mod drawing;
 mod error;
+pub mod geometry;
 mod package;
+pub mod rels;
+pub mod theme;
+pub mod workbook;
+pub mod worksheet;
+mod xml;
 
+pub use drawing::Drawing;
 pub use error::{Error, Result};
 pub use package::{MAX_PART_SIZE, Package};
+pub use theme::Theme;
+pub use workbook::Workbook;
+pub use worksheet::Worksheet;

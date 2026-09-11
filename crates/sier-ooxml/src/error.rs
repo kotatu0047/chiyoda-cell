@@ -16,4 +16,10 @@ pub enum Error {
 
     #[error("パーツが大きすぎます: {name}（上限 {limit} バイト）")]
     PartTooLarge { name: String, limit: u64 },
+
+    #[error("{part} を XML として読めません: {message}")]
+    Xml { part: String, message: String },
+
+    #[error("{part} の構造が想定と違います: {message}")]
+    Malformed { part: String, message: String },
 }

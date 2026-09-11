@@ -1,0 +1,209 @@
+//! ワークシート（`xl/worksheets/sheetN.xml`）。
+//!
+//! 今のところ、図形を正しい位置に置くのに必要な情報（列幅・行高・結合・セルの値・図形の参照先）だけを読む。
+
+use roxmltree::Node;
+
+use crate::rels::Relationships;
+use crate::workbook::{SheetRef, rich_text};
+use crate::xml::{self, NS_R, attr_bool, attr_f64, attr_u32, child, children};
+use crate::{Package, Result};
+
+#[derive(Debug, Clone)]
+pub struct Worksheet {
+    /// 既定の列幅（ファイルに書かれた文字数単位の値）
+    pub default_col_width: Option<f64>,
+    /// 既定の列幅の元になる文字数（既定 8）
+    pub base_col_width: f64,
+    /// 既定の行高（pt）
+    pub default_row_height: f64,
+    pub columns: Vec<ColumnRange>,
+    /// 高さが指定された行（0 始まりの行番号, pt）
+    pub row_heights: Vec<(u32, f64)>,
+    pub cells: Vec<Cell>,
+    pub merges: Vec<CellRange>,
+    /// 図形・画像のパーツ名
+    pub drawing: Option<String>,
+}
+
+/// 同じ幅が指定された列の範囲（0 始まり、両端を含む）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColumnRange {
+    pub first: u32,
+    pub last: u32,
+    /// 文字数単位
+    pub width: f64,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cell {
+    pub row: u32,
+    pub col: u32,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Text(String),
+    Number(f64),
+    Bool(bool),
+    Error(String),
+}
+
+/// セル範囲（0 始まり、両端を含む）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellRange {
+    pub first_row: u32,
+    pub first_col: u32,
+    pub last_row: u32,
+    pub last_col: u32,
+}
+
+impl Worksheet {
+    pub fn read(package: &Package, sheet: &SheetRef, shared_strings: &[String]) -> Result<Self> {
+        let part = &sheet.part;
+        let text = xml::read_text(package, part)?;
+        let doc = xml::parse(part, &text)?;
+        let root = doc.root_element();
+
+        let format = child(root, "sheetFormatPr");
+        let columns = child(root, "cols")
+            .map(|cols| children(cols, "col").filter_map(parse_column).collect())
+            .unwrap_or_default();
+
+        let mut row_heights = Vec::new();
+        let mut cells = Vec::new();
+        if let Some(data) = child(root, "sheetData") {
+            let mut next_row = 0;
+            for row in children(data, "row") {
+                let row_index = attr_u32(row, "r").map_or(next_row, |r| r.saturating_sub(1));
+                next_row = row_index + 1;
+                if attr_bool(row, "hidden") == Some(true) {
+                    row_heights.push((row_index, 0.0));
+                } else if let Some(ht) = attr_f64(row, "ht") {
+                    row_heights.push((row_index, ht));
+                }
+                let mut next_col = 0;
+                for c in children(row, "c") {
+                    let (r, col) = c
+                        .attribute("r")
+                        .and_then(parse_cell_ref)
+                        .unwrap_or((row_index, next_col));
+                    next_col = col + 1;
+                    if let Some(value) = parse_value(c, shared_strings) {
+                        cells.push(Cell { row: r, col, value });
+                    }
+                }
+            }
+        }
+
+        let merges = child(root, "mergeCells")
+            .map(|m| {
+                children(m, "mergeCell")
+                    .filter_map(|n| parse_range(n.attribute("ref")?))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let drawing = match child(root, "drawing").and_then(|d| d.attribute((NS_R, "id"))) {
+            Some(id) => Relationships::read(package, part)?
+                .by_id(id)
+                .map(|r| r.target.clone()),
+            None => None,
+        };
+
+        Ok(Self {
+            default_col_width: format.and_then(|f| attr_f64(f, "defaultColWidth")),
+            base_col_width: format
+                .and_then(|f| attr_f64(f, "baseColWidth"))
+                .unwrap_or(8.0),
+            default_row_height: format
+                .and_then(|f| attr_f64(f, "defaultRowHeight"))
+                .unwrap_or(15.0),
+            columns,
+            row_heights,
+            cells,
+            merges,
+            drawing,
+        })
+    }
+}
+
+fn parse_column(col: Node) -> Option<ColumnRange> {
+    Some(ColumnRange {
+        first: attr_u32(col, "min")?.checked_sub(1)?,
+        last: attr_u32(col, "max")?.checked_sub(1)?,
+        width: attr_f64(col, "width").unwrap_or(0.0),
+        hidden: attr_bool(col, "hidden").unwrap_or(false),
+    })
+}
+
+fn parse_value(c: Node, shared_strings: &[String]) -> Option<Value> {
+    let v = || child(c, "v").and_then(|n| n.text());
+    Some(match c.attribute("t").unwrap_or("n") {
+        "s" => Value::Text(
+            shared_strings
+                .get(v()?.trim().parse::<usize>().ok()?)?
+                .clone(),
+        ),
+        "inlineStr" => Value::Text(rich_text(child(c, "is")?)),
+        "str" => Value::Text(v()?.to_owned()),
+        "b" => Value::Bool(v()? == "1"),
+        "e" => Value::Error(v()?.to_owned()),
+        _ => Value::Number(v()?.trim().parse().ok()?),
+    })
+}
+
+/// `B3` → (2, 1)（0 始まりの行, 列）。
+pub fn parse_cell_ref(reference: &str) -> Option<(u32, u32)> {
+    let reference = reference.replace('$', "");
+    let split = reference.find(|c: char| c.is_ascii_digit())?;
+    let (letters, digits) = reference.split_at(split);
+    if letters.is_empty() {
+        return None;
+    }
+    let col = letters.chars().try_fold(0u32, |acc, ch| {
+        let d = ch.to_ascii_uppercase() as u32;
+        (b'A' as u32..=b'Z' as u32)
+            .contains(&d)
+            .then(|| acc * 26 + (d - b'A' as u32 + 1))
+    })?;
+    let row: u32 = digits.parse().ok()?;
+    Some((row.checked_sub(1)?, col - 1))
+}
+
+/// `A1:C3` → 範囲。`A1` のような単一セルも受け付ける。
+pub fn parse_range(reference: &str) -> Option<CellRange> {
+    let (a, b) = reference.split_once(':').unwrap_or((reference, reference));
+    let (r1, c1) = parse_cell_ref(a)?;
+    let (r2, c2) = parse_cell_ref(b)?;
+    Some(CellRange {
+        first_row: r1.min(r2),
+        first_col: c1.min(c2),
+        last_row: r1.max(r2),
+        last_col: c1.max(c2),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_references() {
+        assert_eq!(parse_cell_ref("A1"), Some((0, 0)));
+        assert_eq!(parse_cell_ref("$B$3"), Some((2, 1)));
+        assert_eq!(parse_cell_ref("AA10"), Some((9, 26)));
+        assert_eq!(parse_cell_ref("10"), None);
+        assert_eq!(
+            parse_range("B2:D5"),
+            Some(CellRange {
+                first_row: 1,
+                first_col: 1,
+                last_row: 4,
+                last_col: 3
+            })
+        );
+    }
+}

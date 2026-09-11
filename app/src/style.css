@@ -1,0 +1,28 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  font-family: 'Yu Gothic UI', 'Meiryo', sans-serif;
+}
+
+#status {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #444;
+  background: #f3f3f3;
+  border-bottom: 1px solid #ddd;
+}
+
+#status .warning {
+  color: #b45309;
+}
+
+#app {
+  flex: 1;
+  min-height: 0;
+}
