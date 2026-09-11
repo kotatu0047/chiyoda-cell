@@ -1,0 +1,33 @@
+# Rust
+/target/
+**/target/
+
+# Node / フロントエンド
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Tauri
+src-tauri/gen/schemas/
+
+# テスト用の実ファイル（客先・社内の仕様書は機密の可能性があるため共有しない）
+samples/private/
+# テスト実行時に生成される出力
+test-output/
+
+# Office の一時ファイル（Excel でサンプルを開いている間に作られる）
+~$*
+
+# エディタ / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code（個人設定と自動生成ファイル）
+.claude/settings.local.json
+.claude/cloude-code-toolbox-mcp-skills-awareness.md

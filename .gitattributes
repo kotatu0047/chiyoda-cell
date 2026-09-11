@@ -1,0 +1,17 @@
+# WSL と Windows の両方で開発するため、テキストは LF に統一する
+* text=auto eol=lf
+
+# Windows 専用スクリプトは CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Office / 本プロダクトのファイルはバイナリとして扱う
+*.xlsx binary
+*.xlsm binary
+*.xls  binary
+*.sier binary
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.pdf  binary
