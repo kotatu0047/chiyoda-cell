@@ -155,6 +155,7 @@ fn styles_and_rows_are_saved_together() {
                 ..Default::default()
             },
         }],
+        ..Default::default()
     };
     let result = sier_app::save_edits(&sier, &changes, "画面を 1 つ追加").unwrap();
     assert!(result.created);

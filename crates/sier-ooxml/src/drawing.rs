@@ -62,6 +62,7 @@ pub enum Object {
     Group(Group),
     /// グラフなど、表示に対応していないもの
     Unsupported {
+        id: u32,
         name: String,
         kind: String,
         transform: Option<Transform>,
@@ -70,6 +71,7 @@ pub enum Object {
 
 #[derive(Debug, Clone)]
 pub struct Group {
+    pub id: u32,
     pub name: String,
     pub transform: Transform,
     /// 子要素の座標系（子の位置はこの座標系で書かれている）
@@ -189,6 +191,7 @@ pub struct Run {
 
 #[derive(Debug, Clone)]
 pub struct Picture {
+    pub id: u32,
     pub name: String,
     pub transform: Option<Transform>,
     /// 画像データのパーツ名（`xl/media/image1.png` など）
@@ -284,6 +287,7 @@ fn parse_object(node: Node, rels: &Relationships) -> Option<Object> {
                 uri.rsplit('/').next().unwrap_or("graphicFrame").to_owned()
             };
             Some(Object::Unsupported {
+                id: non_visual_id(node),
                 name: non_visual_name(node),
                 kind,
                 transform: child(node, "xfrm").map(parse_transform),
@@ -291,6 +295,13 @@ fn parse_object(node: Node, rels: &Relationships) -> Option<Object> {
         }
         _ => None,
     }
+}
+
+/// `nvSpPr/cNvPr` などにある図形の番号。
+fn non_visual_id(node: Node) -> u32 {
+    non_visual_props(node)
+        .and_then(|n| attr_u32(n, "id"))
+        .unwrap_or(0)
 }
 
 /// `nvSpPr/cNvPr` などにある図形名。
@@ -330,9 +341,7 @@ fn parse_shape(node: Node, connector: bool) -> Shape {
         .unwrap_or(false);
 
     Shape {
-        id: non_visual_props(node)
-            .and_then(|n| attr_u32(n, "id"))
-            .unwrap_or(0),
+        id: non_visual_id(node),
         name: non_visual_name(node),
         connector,
         text_box,
@@ -504,6 +513,7 @@ fn parse_picture(node: Node, rels: &Relationships) -> Picture {
         .filter(|r| !r.external)
         .map(|r| r.target.clone());
     Picture {
+        id: non_visual_id(node),
         name: non_visual_name(node),
         transform: sp_pr.and_then(|p| child(p, "xfrm")).map(parse_transform),
         media,
@@ -525,6 +535,7 @@ fn parse_group(node: Node, rels: &Relationships) -> Group {
             })
     };
     Group {
+        id: non_visual_id(node),
         name: non_visual_name(node),
         transform,
         child_off: point("chOff", transform.off),

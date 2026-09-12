@@ -154,6 +154,8 @@ pub struct CellView {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageView {
+    /// 図形の番号（xlsx の中での id）
+    pub id: u32,
     pub name: String,
     pub kind: &'static str,
     /// 左上のセル（0 始まり）と、そのセルの左上からのずれ（px）
@@ -328,6 +330,7 @@ fn image_view(r: Rendered, grid: &SheetGrid) -> ImageView {
     let (col, col_offset) = grid.locate_x(r.x);
     let (row, row_offset) = grid.locate_y(r.y);
     ImageView {
+        id: r.id,
         name: r.name,
         kind: r.kind,
         col,

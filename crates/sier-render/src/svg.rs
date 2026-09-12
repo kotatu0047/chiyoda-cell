@@ -25,6 +25,8 @@ pub struct Context<'a> {
 
 /// 1 アンカー分の SVG と、シート上での範囲（px）。
 pub struct Rendered {
+    /// 図形の番号（xlsx の中での id）。編集のときに指す
+    pub id: u32,
     pub name: String,
     /// `shape` `connector` `picture` `group` `unsupported`
     pub kind: &'static str,
@@ -111,7 +113,7 @@ struct Defs {
 }
 
 pub fn render_anchored(anchored: &Anchored, grid: &SheetGrid, ctx: &mut Context) -> Rendered {
-    let (name, kind, transform) = describe(&anchored.object);
+    let (id, name, kind, transform) = describe(&anchored.object);
     let frame = frame_for(anchored.anchor, transform, grid);
 
     let mut body = String::new();
@@ -147,6 +149,7 @@ pub fn render_anchored(anchored: &Anchored, grid: &SheetGrid, ctx: &mut Context)
     svg.push_str("</svg>");
 
     Rendered {
+        id,
         name,
         kind,
         svg,
@@ -157,18 +160,22 @@ pub fn render_anchored(anchored: &Anchored, grid: &SheetGrid, ctx: &mut Context)
     }
 }
 
-fn describe(object: &Object) -> (String, &'static str, Option<Transform>) {
+fn describe(object: &Object) -> (u32, String, &'static str, Option<Transform>) {
     match object {
         Object::Shape(s) => (
+            s.id,
             s.name.clone(),
             if s.connector { "connector" } else { "shape" },
             s.transform,
         ),
-        Object::Picture(p) => (p.name.clone(), "picture", p.transform),
-        Object::Group(g) => (g.name.clone(), "group", Some(g.transform)),
+        Object::Picture(p) => (p.id, p.name.clone(), "picture", p.transform),
+        Object::Group(g) => (g.id, g.name.clone(), "group", Some(g.transform)),
         Object::Unsupported {
-            name, transform, ..
-        } => (name.clone(), "unsupported", *transform),
+            id,
+            name,
+            transform,
+            ..
+        } => (*id, name.clone(), "unsupported", *transform),
     }
 }
 
@@ -259,7 +266,7 @@ fn render_group(
 
     let closers = open_transforms(out, frame, true);
     for child in &group.children {
-        let (_, _, transform) = describe(child);
+        let (_, _, _, transform) = describe(child);
         let t = transform.unwrap_or_default();
         let child_frame = Frame {
             x: frame.x + (t.off.0 - group.child_off.0) as f64 * sx,

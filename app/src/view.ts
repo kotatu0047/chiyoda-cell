@@ -51,6 +51,8 @@ export interface SheetView {
 }
 
 export interface ImageView {
+  /** xlsx の中での図形番号 */
+  id: number
   name: string
   kind: 'shape' | 'connector' | 'picture' | 'group' | 'unsupported'
   col: number

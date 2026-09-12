@@ -14,6 +14,7 @@ import { renderHistory } from './history'
 import { isUnsavable, labelFor, touchedCells } from './unsupported'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
 import { createSource, type CachedValue, type CellEdit, type ConflictCopy, type Opened, type ShareResult, type Source, type SyncChange } from './source'
+import { anchorFrom, imageId, PRESETS, shapeIdOf, toAnchor, type DrawingEdit } from './drawings'
 import { shiftPendingEdits, toStructuralEdit, type StructuralEdit } from './structural'
 import { fromStyleData } from './styles'
 import type { ViewData } from './view'
@@ -42,6 +43,8 @@ interface State {
   structural: StructuralEdit[]
   /** 書式を見直すセル（キーは シート名,行,列） */
   styleDirty: Set<string>
+  /** まだ保存していない図形の編集（キーは 種類,シート名,図形番号） */
+  drawings: Map<string, DrawingEdit>
   /** 同じフォルダで見つかった競合コピー */
   conflicts: ConflictCopy[]
   /** 外からファイルが書き換えられた（同期で新しい内容が来た） */
@@ -73,6 +76,7 @@ async function main() {
     edits: new Map(),
     structural: [],
     styleDirty: new Set(),
+    drawings: new Map(),
     conflicts: [],
     staleOnDisk: false,
     unsavable: new Set(),
@@ -154,6 +158,9 @@ function renderToolbar() {
       }),
     )
   }
+  if (state.source.isDesktop && state.path) {
+    toolbar.append(button('図形を追加', addShape), button('図形の文字', editShapeText))
+  }
   if (state.source.isDesktop && state.history) {
     toolbar.append(
       button('共有フォルダへ送る', () => share('push')),
@@ -185,6 +192,7 @@ function renderToolbar() {
   if (state.edits.size > 0) pending.push(`${state.edits.size} セル`)
   if (state.styleDirty.size > 0) pending.push(`書式 ${state.styleDirty.size} セル`)
   if (state.structural.length > 0) pending.push(`行・列の増減 ${state.structural.length} 件`)
+  if (state.drawings.size > 0) pending.push(`図形 ${state.drawings.size} 件`)
   if (pending.length > 0) {
     toolbar.append(label(`未保存の変更 ${pending.join('、')}`))
   }
@@ -275,6 +283,59 @@ async function reviewMerge(conflict: ConflictCopy) {
   })
 }
 
+/// 選んでいるセルの位置に、図形を足す。
+async function addShape() {
+  const worksheet = currentApi?.getActiveWorkbook()?.getActiveSheet()
+  const sheet = state.view.sheets.find(s => s.name === worksheet?.getSheetName())
+  if (!worksheet || !sheet) return
+
+  const kinds = PRESETS.map((p, i) => `${i + 1}. ${p.label}`).join('　')
+  const preset = PRESETS[Number(prompt(`図形の種類を選んでください\n${kinds}`, '1')) - 1]
+  if (!preset) return
+  const text = prompt('図形の中の文字（空のままでも可）', '') ?? ''
+
+  const selection = worksheet.getSelection()?.getActiveRange()
+  const row = selection?.getRow() ?? 0
+  const col = selection?.getColumn() ?? 0
+  state.drawings.set(`insert,${sheet.name},${state.drawings.size}`, {
+    kind: 'insert',
+    sheet: sheet.name,
+    shape: { preset: preset.preset, text, anchor: anchorFrom(sheet, col, row, 160, 60) },
+  })
+  renderToolbar()
+  note('図形を追加しました。保存すると画面にも出ます')
+}
+
+/// 選んでいる図形の文字を書き換える。
+async function editShapeText() {
+  const worksheet = currentApi?.getActiveWorkbook()?.getActiveSheet()
+  const images = worksheet?.getActiveImages() ?? []
+  if (!worksheet || images.length === 0) {
+    note('先に図形を選んでください')
+    return
+  }
+  const sheetName = worksheet.getSheetName()
+  const id = shapeIdOf(images[0].getId())
+  if (id === null) return
+
+  const current = state.view.sheets.find(s => s.name === sheetName)?.images.find(i => i.id === id)
+  const text = prompt(`図形の文字（${current?.name ?? ''}）`, '')
+  if (text === null) return
+  state.drawings.set(`setText,${sheetName},${id}`, { kind: 'setText', sheet: sheetName, id, text })
+  renderToolbar()
+  note('図形の文字を変えました。保存すると画面にも出ます')
+}
+
+/// 位置は後ろの setColumn などで入れるので、ここでは空の形だけ用意する。
+function emptyTransform() {
+  const point = { column: 0, columnOffset: 0, row: 0, rowOffset: 0 }
+  return { from: { ...point }, to: { ...point } }
+}
+
+function activeSheetName(workbook: ReturnType<FUniver['getActiveWorkbook']>): string | undefined {
+  return workbook?.getActiveSheet()?.getSheetName()
+}
+
 function label(text: string): HTMLElement {
   const node = document.createElement('span')
   node.className = 'tool-label'
@@ -283,7 +344,10 @@ function label(text: string): HTMLElement {
 }
 
 function hasChanges(): boolean {
-  return state.edits.size > 0 || state.structural.length > 0 || state.styleDirty.size > 0
+  return state.edits.size > 0
+    || state.structural.length > 0
+    || state.styleDirty.size > 0
+    || state.drawings.size > 0
 }
 
 /// 画面での編集を保存する。保存後は、保存された状態を読み直して表示する。
@@ -298,11 +362,13 @@ async function saveEdits() {
     structural: state.structural,
     cells: [...state.edits.values()],
     styles: styleEdits(),
+    drawings: [...state.drawings.values()],
   }
   const result = await state.source.saveEdits(state.path, changes, message)
   state.edits.clear()
   state.structural = []
   state.styleDirty.clear()
+  state.drawings.clear()
 
   lastSaveAt = Date.now()
   state.staleOnDisk = false
@@ -382,6 +448,7 @@ async function render() {
   state.edits.clear()
   state.structural = []
   state.styleDirty.clear()
+  state.drawings.clear()
   state.unsavable.clear()
   univer.createUnit(UniverInstanceType.UNIVER_SHEET, toWorkbookData(state.view, diff))
   const univerAPI = FUniver.newAPI(univer)
@@ -395,6 +462,17 @@ async function render() {
     if (!worksheet) continue
     const built = await Promise.all(sheet.images.map(image =>
       worksheet.newOverGridImage()
+        // xlsx の図形番号を持たせて、保存のときに指せるようにする
+        .setImage({
+          drawingId: imageId(image.id),
+          drawingType: univerAPI.Enum.DrawingType.DRAWING_IMAGE,
+          imageSourceType: univerAPI.Enum.ImageSourceType.BASE64,
+          source: image.src,
+          unitId: 'workbook',
+          subUnitId: sheetId(index),
+          sheetTransform: emptyTransform(),
+          axisAlignSheetTransform: emptyTransform(),
+        })
         .setSource(image.src, univerAPI.Enum.ImageSourceType.BASE64)
         .setColumn(image.col)
         .setRow(image.row)
@@ -404,8 +482,8 @@ async function render() {
         .setHeight(image.height)
         .buildAsync(),
     ))
-    // xlsx の図形は Univer では編集できないので、動かせないようにしておく
-    for (const image of built) image.allowTransform = false
+    // 図形は動かして大きさを変えられる（位置は保存できる）
+    for (const image of built) image.allowTransform = true
     if (built.length > 0) worksheet.insertImages(built)
     images += built.length
     warnings.push(...sheet.warnings.map(w => `${sheet.name}: ${w}`))
@@ -472,6 +550,36 @@ function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveW
       renderToolbar()
     }
   })
+  univerAPI.addEvent(univerAPI.Event.OverGridImageChanged, (params) => {
+    const name = activeSheetName(workbook)
+    const sheet = state.view.sheets.find(s => s.name === name)
+    if (!sheet) return
+    void Promise.all(params.images.map(async (image) => {
+      const id = shapeIdOf(image.getId())
+      if (id === null) return
+      const data = await image.toBuilder().buildAsync()
+      state.drawings.set(`move,${sheet.name},${id}`, {
+        kind: 'move',
+        sheet: sheet.name,
+        id,
+        anchor: toAnchor(data.sheetTransform, sheet),
+      })
+    }))
+      .then(renderToolbar)
+      .catch(showError)
+  })
+
+  univerAPI.addEvent(univerAPI.Event.OverGridImageRemoved, (params) => {
+    const sheet = activeSheetName(workbook)
+    if (!sheet) return
+    for (const removed of params.removeImageParams) {
+      const id = shapeIdOf(removed.drawingId)
+      if (id === null) continue
+      state.drawings.set(`delete,${sheet},${id}`, { kind: 'delete', sheet, id })
+    }
+    renderToolbar()
+  })
+
   univerAPI.addEvent(univerAPI.Event.SheetValueChanged, (params) => {
     for (const range of params.effectedRanges) {
       const sheet = range.getSheetName()

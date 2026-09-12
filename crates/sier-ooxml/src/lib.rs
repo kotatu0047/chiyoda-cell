@@ -8,6 +8,7 @@
 
 pub mod color;
 pub mod drawing;
+pub mod drawing_edit;
 pub mod edit;
 mod error;
 pub mod geometry;

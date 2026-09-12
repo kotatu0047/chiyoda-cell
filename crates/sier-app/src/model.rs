@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sier_diff::WorkbookDiff;
 use sier_diff::diff::Summary;
+use sier_ooxml::drawing_edit::DrawingEdit;
 use sier_ooxml::edit::CellEdit;
 use sier_ooxml::structure::StructuralEdit;
 use sier_ooxml::style_write::StyleEdit;
@@ -82,11 +83,16 @@ pub struct Changes {
     pub cells: Vec<CellEdit>,
     #[serde(default)]
     pub styles: Vec<StyleEdit>,
+    #[serde(default)]
+    pub drawings: Vec<DrawingEdit>,
 }
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.structural.is_empty() && self.cells.is_empty() && self.styles.is_empty()
+        self.structural.is_empty()
+            && self.cells.is_empty()
+            && self.styles.is_empty()
+            && self.drawings.is_empty()
     }
 }
 

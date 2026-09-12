@@ -2,6 +2,7 @@
 // ブラウザでの開発時は `sier` コマンドが書き出した JSON を読む。
 
 import type { History, WorkbookDiff } from './diff'
+import type { DrawingEdit } from './drawings'
 import type { StructuralEdit } from './structural'
 import type { CellStyle, ViewData } from './view'
 
@@ -44,6 +45,7 @@ export interface Changes {
   structural: StructuralEdit[]
   cells: CellEdit[]
   styles: StyleEdit[]
+  drawings: DrawingEdit[]
 }
 
 /** 1 つのセルの書式を変える指示 */
