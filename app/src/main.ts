@@ -12,7 +12,7 @@ import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
-import { createSource, type CellEdit, type ConflictCopy, type Opened, type Source, type SyncChange } from './source'
+import { createSource, type CellEdit, type ConflictCopy, type Opened, type ShareResult, type Source, type SyncChange } from './source'
 import type { ViewData } from './view'
 import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -140,6 +140,12 @@ function renderToolbar() {
       }),
     )
   }
+  if (state.source.isDesktop && state.history) {
+    toolbar.append(
+      button('共有フォルダへ送る', () => share('push')),
+      button('共有フォルダから受け取る', () => share('pull')),
+    )
+  }
   if (state.source.isDesktop && state.history && state.revision !== null) {
     toolbar.append(
       button('xlsx で書き出す', async () => {
@@ -166,6 +172,58 @@ function renderToolbar() {
   }
   // 出すものが何も無ければ、場所を取らないように隠す
   toolbar.hidden = toolbar.childElementCount === 0
+}
+
+/// 共有フォルダとのやり取り。フォルダは一度選ぶと覚えておく。
+async function share(direction: 'push' | 'pull') {
+  const folder = await sharedFolder()
+  if (!folder) return
+
+  const result: ShareResult = direction === 'push'
+    ? await state.source.push!(state.path, folder)
+    : await state.source.pull!(state.path, folder)
+
+  switch (result.kind) {
+    case 'copied':
+      note(direction === 'push' ? `${result.path} に送りました` : `${result.path} に受け取りました`)
+      if (direction === 'pull') {
+        const opened = await state.source.openPath!(state.path)
+        await show(opened)
+      }
+      break
+    case 'alreadyUpToDate':
+      note('相手の方が新しい（または同じ）ので、そのままにしました')
+      break
+    case 'needsMerge':
+      note('両方が変更しています。取り込む内容を確認してください')
+      showMergeDialog(overlay, '共有フォルダの内容', result.plan, {
+        onApply: async (choices: Choice[]) => {
+          lastSaveAt = Date.now()
+          const revision = await state.source.mergeCommit!(
+            state.path,
+            result.theirs,
+            choices,
+            '共有フォルダから取り込み',
+          )
+          const history = await state.source.history?.(state.path)
+          if (history) state.history = history
+          await select(revision.id)
+          note(`版 ${revision.id} として取り込みました。必要なら共有フォルダへ送ってください`)
+        },
+        onCancel: () => {},
+      })
+      break
+  }
+}
+
+/// 共有フォルダを覚えておく（この端末だけの設定）。
+async function sharedFolder(): Promise<string | null> {
+  const key = `shared-folder:${state.path}`
+  const remembered = localStorage.getItem(key)
+  if (remembered) return remembered
+  const chosen = await state.source.chooseFolder?.()
+  if (chosen) localStorage.setItem(key, chosen)
+  return chosen ?? null
 }
 
 /// 競合コピーを取り込む前に、何が起きるかを見せる。

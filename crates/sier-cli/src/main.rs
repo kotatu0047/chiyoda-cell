@@ -93,6 +93,18 @@ enum Command {
         #[arg(short, long, default_value = "")]
         message: String,
     },
+    /// 共有フォルダへ送る（別フォルダへの上書き保存）
+    Push {
+        sier: PathBuf,
+        /// 送り先のフォルダ（またはファイル）
+        destination: PathBuf,
+    },
+    /// 共有フォルダから受け取る（別フォルダからの取り込み）
+    Pull {
+        sier: PathBuf,
+        /// 受け取り元のフォルダ（またはファイル）
+        source: PathBuf,
+    },
     /// 画面（app）用のデータ一式を書き出す
     App {
         sier: PathBuf,
@@ -140,6 +152,8 @@ fn run(cli: Cli) -> Result<(), Failure> {
             take_ours,
             message,
         } => merge(&sier, theirs.as_deref(), take_theirs, take_ours, &message),
+        Command::Push { sier, destination } => share(sier_app::push(&sier, &destination)?),
+        Command::Pull { sier, source } => share(sier_app::pull(&sier, &source)?),
         Command::App { sier, out } => app::write_app_data(&sier, &out),
     }
 }
@@ -240,6 +254,24 @@ fn diff(before: &str, after: &str, out: &Path) -> Result<(), Failure> {
         s.changed_cells,
         with_extension(out, "html").display()
     );
+    Ok(())
+}
+
+fn share(result: sier_app::ShareResult) -> Result<(), Failure> {
+    match result {
+        sier_app::ShareResult::Copied { path } => println!("{path} に反映しました"),
+        sier_app::ShareResult::AlreadyUpToDate => {
+            println!("相手の方が新しい（または同じ）ので、何もしていません");
+        }
+        sier_app::ShareResult::NeedsMerge { theirs, plan } => {
+            println!(
+                "両方が変更しています。取り込みが必要です（そのまま取り込めるセル {} 個、衝突 {} 個）",
+                plan.automatic.len(),
+                plan.conflicts.len()
+            );
+            println!("  sier merge <自分の.sier> --theirs \"{theirs}\" を実行してください");
+        }
+    }
     Ok(())
 }
 

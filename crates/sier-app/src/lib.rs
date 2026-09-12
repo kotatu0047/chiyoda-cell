@@ -4,12 +4,15 @@
 //! - 版を切り替えるのが [`revision_view`]
 //! - xlsx を `.sier` に保存する（＝リビジョンの追加）のが [`save`]
 //! - 版を履歴なしの xlsx として書き出すのが [`export`]
+//! - 共有フォルダへ送る・受け取るのが [`push`] と [`pull`]
 
 mod error;
 mod model;
+mod share;
 
 pub use error::{Error, Result};
 pub use model::{History, Opened, RevisionInfo, RevisionView, SaveResult, Saved};
+pub use share::{ShareResult, pull, push};
 pub use sier_ooxml::edit::{CellEdit, EditValue};
 pub use sier_sync::{Change, ConflictCopy, MergePlan, Resolution, Watch};
 

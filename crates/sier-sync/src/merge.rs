@@ -29,6 +29,8 @@ pub struct MergePlan {
     pub ours: i64,
     /// 相手側の最新版
     pub theirs: i64,
+    /// 相手側の最新版の指紋（取り込んだ記録に使う）
+    pub theirs_fingerprint: String,
     /// そのまま取り込めるセル
     pub automatic: Vec<CellChange>,
     /// 人が決める必要があるセル
@@ -139,6 +141,7 @@ pub fn plan(ours: &Store, theirs: &Store) -> Result<MergePlan> {
         base,
         ours: our_head.id,
         theirs: their_head.id,
+        theirs_fingerprint: theirs.fingerprint(their_head.id)?,
         automatic,
         conflicts,
         notes,
@@ -166,6 +169,9 @@ pub fn apply(
     apply_edits(&mut package, &edits)?;
     let commit = ours.commit(&package, author, message)?;
     let revision = commit.revision().clone();
+
+    // 相手の版を持っていることを覚えておく（次に比べたときに二重に取り込まないため）
+    ours.record_merged(&plan.theirs_fingerprint, revision.id)?;
 
     // 何をどう取り込んだかを監査用に残す（計画書 §7.3）
     ours.record_event(

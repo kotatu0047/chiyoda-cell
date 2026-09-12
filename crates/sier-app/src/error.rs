@@ -17,6 +17,9 @@ pub enum Error {
     #[error("JSON エラー: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("ファイルが見つかりません: {0}")]
+    NotFound(String),
+
     #[error("履歴がありません")]
     NoRevisions,
 }

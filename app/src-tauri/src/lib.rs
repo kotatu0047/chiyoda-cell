@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use sier_app::{
     CellEdit, Change, ConflictCopy, History, MergePlan, Opened, Resolution, RevisionInfo,
-    RevisionView, SaveResult, Saved, Watch,
+    RevisionView, SaveResult, Saved, ShareResult, Watch,
 };
 
 /// 今見張っているフォルダ（1 つだけ）。新しく開いたら差し替える。
@@ -98,6 +98,18 @@ fn merge_commit(
     ))
 }
 
+/// 共有フォルダへ送る。
+#[tauri::command]
+fn push(sier: PathBuf, destination: PathBuf) -> Answer<ShareResult> {
+    fail(sier_app::push(&sier, &destination))
+}
+
+/// 共有フォルダから受け取る。
+#[tauri::command]
+fn pull(sier: PathBuf, source: PathBuf) -> Answer<ShareResult> {
+    fail(sier_app::pull(&sier, &source))
+}
+
 /// 開いているファイルのフォルダを見張り、変化があれば画面に知らせる。
 #[tauri::command]
 fn watch_file(app: AppHandle, watching: State<Watching>, path: PathBuf) -> Answer<()> {
@@ -144,6 +156,8 @@ pub fn run() {
             merge_commit,
             watch_file,
             unwatch,
+            push,
+            pull,
             sier_path_for
         ])
         .run(tauri::generate_context!())

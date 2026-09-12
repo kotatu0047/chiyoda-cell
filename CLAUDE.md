@@ -52,7 +52,7 @@ cd app && npm run dev            # http://localhost:5173/
 ```
 
 コマンドは `sier`（`crates/sier-cli`）に集約している。
-`view` / `save` / `edit` / `log` / `export` / `diff` / `merge` / `app`。
+`view` / `save` / `edit` / `log` / `export` / `diff` / `merge` / `push` / `pull` / `app`。
 
 デスクトップアプリ（Tauri）として動かす場合:
 

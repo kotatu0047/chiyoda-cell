@@ -101,6 +101,8 @@ impl Store {
                 supported: SCHEMA_VERSION,
             });
         }
+        // 古い .sier に後から足したテーブルを補う（すべて IF NOT EXISTS）
+        connection.execute_batch(SCHEMA)?;
         Ok(Self { connection, path })
     }
 
@@ -260,6 +262,33 @@ impl Store {
             .collect())
     }
 
+    /// その指紋の版を自分が持っているか。自分の履歴にあるか、取り込み済みなら `true`。
+    pub fn has_fingerprint(&self, fingerprint: &str) -> Result<bool> {
+        let merged: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM merged WHERE fingerprint = ?1",
+            [fingerprint],
+            |row| row.get(0),
+        )?;
+        if merged > 0 {
+            return Ok(true);
+        }
+        for revision in self.log()? {
+            if self.fingerprint(revision.id)? == fingerprint {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 相手の版を取り込んだことを覚えておく（次に比べたときに「持っている」と分かるように）。
+    pub fn record_merged(&self, fingerprint: &str, revision: i64) -> Result<()> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO merged (fingerprint, revision_id, created_at) VALUES (?1, ?2, ?3)",
+            params![fingerprint, revision, now()],
+        )?;
+        Ok(())
+    }
+
     /// 貯めているパーツの数（同じ内容は 1 つに共有される）。
     pub fn blob_count(&self) -> Result<i64> {
         Ok(self
@@ -307,6 +336,11 @@ CREATE TABLE IF NOT EXISTS revision_parts (
     name TEXT NOT NULL,
     blob_hash TEXT NOT NULL REFERENCES blobs(hash),
     PRIMARY KEY (revision_id, ordinal)
+);
+CREATE TABLE IF NOT EXISTS merged (
+    fingerprint TEXT PRIMARY KEY,
+    revision_id INTEGER NOT NULL REFERENCES revisions(id),
+    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

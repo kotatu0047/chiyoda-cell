@@ -60,6 +60,11 @@ export type SyncChange =
   | { kind: 'fileRemoved', path: string }
   | { kind: 'conflictAppeared', copy: ConflictCopy }
 
+export type ShareResult =
+  | { kind: 'copied', path: string }
+  | { kind: 'alreadyUpToDate' }
+  | { kind: 'needsMerge', theirs: string, plan: MergePlan }
+
 export interface Source {
   /** デスクトップアプリとして動いているか（ファイルを開くボタンを出すか） */
   readonly isDesktop: boolean
@@ -87,6 +92,12 @@ export interface Source {
   mergeCommit?(path: string, theirs: string, choices: string[], message: string): Promise<{ id: number }>
   /** 同期フォルダを見張る（デスクトップのみ） */
   watch?(path: string, onChange: (change: SyncChange) => void): Promise<void>
+  /** 共有フォルダを選ぶ（デスクトップのみ） */
+  chooseFolder?(): Promise<string | null>
+  /** 共有フォルダへ送る（デスクトップのみ） */
+  push?(sier: string, destination: string): Promise<ShareResult>
+  /** 共有フォルダから受け取る（デスクトップのみ） */
+  pull?(sier: string, source: string): Promise<ShareResult>
 }
 
 const isTauri = '__TAURI_INTERNALS__' in window
@@ -130,6 +141,12 @@ async function desktopSource(): Promise<Source> {
     mergePreview: (path, theirs) => invoke<MergePlan>('merge_preview', { path, theirs }),
     mergeCommit: (path, theirs, choices, message) =>
       invoke<{ id: number }>('merge_commit', { path, theirs, choices, message }),
+    async chooseFolder() {
+      const selected = await open({ directory: true, multiple: false, title: '共有フォルダを選ぶ' })
+      return typeof selected === 'string' ? selected : null
+    },
+    push: (sier, destination) => invoke<ShareResult>('push', { sier, destination }),
+    pull: (sier, source) => invoke<ShareResult>('pull', { sier, source }),
     async watch(path, onChange) {
       stopListening?.()
       stopListening = await listen<SyncChange>('sync-change', event => onChange(event.payload))
