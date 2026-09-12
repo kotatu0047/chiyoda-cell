@@ -143,6 +143,9 @@ pub struct CellView {
     pub col: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
+    /// 数式（先頭の `=` は含まない）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
     /// 書式（`View::styles` の添字）。標準の書式なら省略
     #[serde(skip_serializing_if = "is_zero")]
     pub style: u32,
@@ -204,6 +207,7 @@ pub fn build_view(package: &Package) -> Result<View> {
                     Value::Number(n) => (*n).into(),
                     Value::Bool(b) => (*b).into(),
                 }),
+                formula: c.formula.clone(),
                 style: c.style,
             })
             .collect();

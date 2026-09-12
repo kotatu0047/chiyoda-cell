@@ -43,7 +43,7 @@ export interface SheetView {
   rowHeights: Record<string, number>
   columnStyles: Record<string, number>
   rowStyles: Record<string, number>
-  cells: { row: number, col: number, value?: string | number | boolean, style?: number }[]
+  cells: { row: number, col: number, value?: string | number | boolean, formula?: string, style?: number }[]
   /** [先頭行, 先頭列, 最終行, 最終列] */
   merges: [number, number, number, number][]
   images: ImageView[]

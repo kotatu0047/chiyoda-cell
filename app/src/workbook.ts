@@ -57,16 +57,24 @@ function toWorksheetData(
     highlight.set(`${cell.row},${cell.col}`, cell.kind)
   }
 
-  const cellData: Record<number, Record<number, { v?: string | number | boolean, s?: string }>> = {}
-  const put = (row: number, col: number, value: string | number | boolean | undefined, style: number) => {
+  const cellData: Record<number, Record<number, { v?: string | number | boolean, f?: string, s?: string }>> = {}
+  const put = (
+    row: number,
+    col: number,
+    value: string | number | boolean | undefined,
+    style: number,
+    formula?: string,
+  ) => {
     const kind = highlight.get(`${row},${col}`)
     ;(cellData[row] ??= {})[col] = {
       v: value,
+      // 数式は Univer に渡すと、画面側で計算し直される
+      f: formula ? `=${formula}` : undefined,
       s: kind ? highlighted(style, kind) : styleId(style),
     }
   }
   for (const cell of sheet.cells) {
-    put(cell.row, cell.col, cell.value, cell.style ?? 0)
+    put(cell.row, cell.col, cell.value, cell.style ?? 0, cell.formula)
   }
   // 値が消えたセルにも色を付けられるよう、表示用データに無いセルを補う
   for (const cell of changedCells ?? []) {

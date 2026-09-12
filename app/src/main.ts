@@ -12,7 +12,7 @@ import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
-import { createSource, type CellEdit, type ConflictCopy, type Opened, type ShareResult, type Source, type SyncChange } from './source'
+import { createSource, type CachedValue, type CellEdit, type ConflictCopy, type Opened, type ShareResult, type Source, type SyncChange } from './source'
 import type { ViewData } from './view'
 import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -314,7 +314,19 @@ async function select(revision: number) {
 
 async function render() {
   state.univer?.dispose()
+  state.univer = null
   container.replaceChildren()
+
+  if (state.view.sheets.length === 0) {
+    // まだ何も開いていないとき（デスクトップ版の起動直後）
+    const empty = document.createElement('div')
+    empty.className = 'empty'
+    empty.textContent = '「ファイルを開く」から xlsx か .sier を選んでください'
+    container.append(empty)
+    panel.hidden = true
+    status.textContent = '千代田セル（試作）'
+    return
+  }
 
   const univer = new Univer({
     locale: LocaleType.JA_JP,
@@ -399,7 +411,7 @@ function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveW
             sheet,
             row: top + row,
             col: left + col,
-            value: editValue(cell?.getValue()),
+            value: editValue(cell?.getValue(), cell?.getFormula()),
           })
         }
       }
@@ -408,11 +420,22 @@ function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveW
   })
 }
 
-function editValue(value: unknown): CellEdit['value'] {
+function editValue(value: unknown, formula?: string): CellEdit['value'] {
+  // 数式が入っているセルは、式と「今の計算結果」の両方を残す
+  if (formula) {
+    return { type: 'formula', value: { text: formula.replace(/^=/, ''), cached: cachedValue(value) } }
+  }
   if (typeof value === 'string' && value !== '') return { type: 'text', value }
   if (typeof value === 'number') return { type: 'number', value }
   if (typeof value === 'boolean') return { type: 'bool', value }
   return { type: 'empty' }
+}
+
+function cachedValue(value: unknown): CachedValue | undefined {
+  if (typeof value === 'string' && value !== '') return { type: 'text', value }
+  if (typeof value === 'number') return { type: 'number', value }
+  if (typeof value === 'boolean') return { type: 'bool', value }
+  return undefined
 }
 
 function showStatus(images: number, warnings: string[]) {

@@ -27,8 +27,22 @@ pub enum EditValue {
     Text(String),
     Number(f64),
     Bool(bool),
+    /// 数式（先頭の `=` は含まない）。`cached` は画面で計算済みの値
+    Formula {
+        text: String,
+        cached: Option<CachedValue>,
+    },
     /// 空にする
     Empty,
+}
+
+/// 数式の計算結果。次に開いたときに Excel が計算し直すまでの表示に使う。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "lowercase")]
+pub enum CachedValue {
+    Text(String),
+    Number(f64),
+    Bool(bool),
 }
 
 /// 書き換えをパッケージに反映する。戻り値は実際に書き換えたセルの数。
@@ -150,6 +164,23 @@ fn cell_xml(edit: &CellEdit, style: Option<&str>) -> String {
             escape(text)
         ),
         EditValue::Number(n) => format!("<c r=\"{reference}\"{style}><v>{n}</v></c>"),
+        EditValue::Formula { text, cached } => {
+            let formula = format!("<f>{}</f>", escape(text.trim_start_matches('=')));
+            match cached {
+                Some(CachedValue::Number(n)) => {
+                    format!("<c r=\"{reference}\"{style}>{formula}<v>{n}</v></c>")
+                }
+                Some(CachedValue::Text(t)) => format!(
+                    "<c r=\"{reference}\"{style} t=\"str\">{formula}<v>{}</v></c>",
+                    escape(t)
+                ),
+                Some(CachedValue::Bool(b)) => format!(
+                    "<c r=\"{reference}\"{style} t=\"b\">{formula}<v>{}</v></c>",
+                    u8::from(*b)
+                ),
+                None => format!("<c r=\"{reference}\"{style}>{formula}</c>"),
+            }
+        }
         EditValue::Bool(b) => format!(
             "<c r=\"{reference}\"{style} t=\"b\"><v>{}</v></c>",
             u8::from(*b)

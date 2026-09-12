@@ -27,8 +27,14 @@ export interface CellEdit {
     | { type: 'text', value: string }
     | { type: 'number', value: number }
     | { type: 'bool', value: boolean }
+    | { type: 'formula', value: { text: string, cached?: CachedValue } }
     | { type: 'empty' }
 }
+
+export type CachedValue =
+  | { type: 'text', value: string }
+  | { type: 'number', value: number }
+  | { type: 'bool', value: boolean }
 
 export interface SaveResult {
   kind: 'sier' | 'xlsx'

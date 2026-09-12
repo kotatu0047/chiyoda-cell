@@ -264,3 +264,12 @@ body {
   border-color: #2563eb;
   color: #fff;
 }
+
+.empty {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: #777;
+  font-size: 14px;
+}

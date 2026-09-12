@@ -40,12 +40,14 @@ pub struct ColumnRange {
     pub style: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
 /// 値か書式のあるセル。罫線だけの空セルも含む。
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
     pub row: u32,
     pub col: u32,
     pub value: Option<Value>,
+    /// 数式（先頭の `=` は含まない）。`value` はその計算結果（保存時の値）
+    pub formula: Option<String>,
     /// 書式番号（`Stylesheet::cell_xfs` の添字、0 は標準）
     pub style: u32,
 }
@@ -105,12 +107,14 @@ impl Worksheet {
                         .unwrap_or((row_index, next_col));
                     next_col = col + 1;
                     let value = parse_value(c, shared_strings);
+                    let formula = parse_formula(c);
                     let style = attr_u32(c, "s").unwrap_or(0);
-                    if value.is_some() || style != 0 {
+                    if value.is_some() || formula.is_some() || style != 0 {
                         cells.push(Cell {
                             row: r,
                             col,
                             value,
+                            formula,
                             style,
                         });
                     }
@@ -175,6 +179,13 @@ fn parse_value(c: Node, shared_strings: &[String]) -> Option<Value> {
         "e" => Value::Error(v()?.to_owned()),
         _ => Value::Number(v()?.trim().parse().ok()?),
     })
+}
+
+/// セルの数式。共有数式（`t="shared"` で式を持たないもの）は今のところ読まない。
+fn parse_formula(c: Node) -> Option<String> {
+    let f = child(c, "f")?;
+    let text = xml::text_content(f);
+    (!text.is_empty()).then_some(text)
 }
 
 /// `B3` → (2, 1)（0 始まりの行, 列）。
