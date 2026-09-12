@@ -1,0 +1,78 @@
+//! 画面に渡すデータの形。
+
+use serde::Serialize;
+use sier_diff::WorkbookDiff;
+use sier_diff::diff::Summary;
+use sier_render::View;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    /// `xlsx` か `sier`
+    pub kind: &'static str,
+    pub path: String,
+    pub view: View,
+    /// `.sier` のときだけ
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<History>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
+    /// 親の版からの差分
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<WorkbookDiff>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevisionView {
+    pub view: View,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<WorkbookDiff>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    /// `.sier` のファイル名
+    pub file: String,
+    /// 新しい順
+    pub revisions: Vec<RevisionInfo>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevisionInfo {
+    pub id: i64,
+    pub parent: Option<i64>,
+    pub author: String,
+    pub created_at: String,
+    pub message: String,
+    pub size: i64,
+    pub part_count: i64,
+    /// 親の版からの変更の要約
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Summary>,
+}
+
+impl RevisionInfo {
+    pub(crate) fn from_store(revision: &sier_store::Revision, changes: Option<Summary>) -> Self {
+        Self {
+            id: revision.id,
+            parent: revision.parent,
+            author: revision.author.clone(),
+            created_at: revision.created_at.clone(),
+            message: revision.message.clone(),
+            size: revision.size,
+            part_count: revision.part_count,
+            changes,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    /// 新しい版を作ったか（内容が同じなら作らない）
+    pub created: bool,
+    pub revision: RevisionInfo,
+}

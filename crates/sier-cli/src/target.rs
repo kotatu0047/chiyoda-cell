@@ -23,7 +23,10 @@ impl Target {
             return Ok(Target::Revision(PathBuf::from(path), Some(id)));
         }
         let path = Path::new(text);
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sier")) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("sier"))
+        {
             Ok(Target::Revision(path.to_path_buf(), None))
         } else {
             Ok(Target::Xlsx(path.to_path_buf()))

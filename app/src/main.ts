@@ -1,4 +1,4 @@
-// 試作: Rust の `sier` コマンドが書き出したデータを読み、Univer でシートと履歴を表示する。
+// 千代田セル（試作）。xlsx / .sier を開き、Univer でシートと履歴を表示する。
 //
 // - 図形は SVG 画像として、動かせない（読み取り専用の）浮動画像でシートの上に置く
 // - 版を選ぶとその版を表示し、親の版からの変更をセルの色と一覧で示す
@@ -11,16 +11,20 @@ import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
+import { createSource, type Opened, type Source } from './source'
 import type { ViewData } from './view'
 import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
 import '@univerjs/preset-sheets-drawing/lib/index.css'
 
 const status = document.getElementById('status')!
+const toolbar = document.getElementById('toolbar')!
 const panel = document.getElementById('panel')!
 const container = document.getElementById('app')!
 
 interface State {
+  source: Source
+  path: string
   history: History | null
   revision: number | null
   highlight: boolean
@@ -29,36 +33,72 @@ interface State {
   univer: Univer | null
 }
 
-const params = new URLSearchParams(location.search)
-const state: State = {
-  history: null,
-  revision: null,
-  highlight: true,
-  view: { styles: [], sheets: [] },
-  diff: null,
-  univer: null,
-}
+let state: State
 
 async function main() {
-  const file = params.get('view')
-  if (file) {
-    // 1 つのファイルだけを見るとき（履歴なし）
-    state.view = await load<ViewData>(file)
-    panel.hidden = true
-    await render()
+  const source = await createSource(new URLSearchParams(location.search))
+  const opened = await source.initial()
+  state = {
+    source,
+    path: opened.path,
+    history: opened.history ?? null,
+    revision: opened.revision ?? null,
+    highlight: true,
+    view: opened.view,
+    diff: opened.diff ?? null,
+    univer: null,
+  }
+  renderToolbar()
+  await render()
+}
+
+function renderToolbar() {
+  toolbar.replaceChildren()
+  if (!state.source.isDesktop) {
+    toolbar.hidden = true
     return
   }
+  toolbar.append(
+    button('ファイルを開く', async () => {
+      const opened = await state.source.openDialog?.()
+      if (opened) await show(opened)
+    }),
+  )
+  if (state.history && state.revision !== null) {
+    toolbar.append(
+      button('xlsx で書き出す', async () => {
+        const target = await state.source.exportDialog?.(state.path, state.revision!)
+        if (target) note(`${target} に書き出しました（履歴なし）`)
+      }),
+    )
+  }
+}
 
-  state.history = await load<History>('revisions.json')
-  await select(state.history.revisions[0].id)
+function button(label: string, onClick: () => Promise<void>): HTMLButtonElement {
+  const node = document.createElement('button')
+  node.className = 'tool'
+  node.textContent = label
+  node.addEventListener('click', () => {
+    onClick().catch(showError)
+  })
+  return node
+}
+
+async function show(opened: Opened) {
+  state.path = opened.path
+  state.history = opened.history ?? null
+  state.revision = opened.revision ?? null
+  state.view = opened.view
+  state.diff = opened.diff ?? null
+  renderToolbar()
+  await render()
 }
 
 async function select(revision: number) {
-  const history = state.history!
-  const info = history.revisions.find(r => r.id === revision)!
+  const { view, diff } = await state.source.revision(state.path, revision)
   state.revision = revision
-  state.view = await load<ViewData>(`view-${revision}.json`)
-  state.diff = info.parent === null ? null : await load<WorkbookDiff>(`diff-${info.parent}-${revision}.json`)
+  state.view = view
+  state.diff = diff ?? null
   await render()
 }
 
@@ -106,12 +146,13 @@ async function render() {
     warnings.push(...sheet.warnings.map(w => `${sheet.name}: ${w}`))
   }
 
-  if (state.history) {
-    renderHistory(panel, state.history, state.revision!, state.highlight, state.diff, {
-      onSelect: revision => void select(revision),
+  panel.hidden = state.history === null
+  if (state.history && state.revision !== null) {
+    renderHistory(panel, state.history, state.revision, state.highlight, state.diff, {
+      onSelect: revision => void select(revision).catch(showError),
       onToggleHighlight: (enabled) => {
         state.highlight = enabled
-        void render()
+        void render().catch(showError)
       },
       onSelectCell: (sheetName, row, col) => {
         const target = workbook.getSheetByName(sheetName)
@@ -126,8 +167,10 @@ async function render() {
 }
 
 function showStatus(images: number, warnings: string[]) {
-  const parts = [`シート ${state.view.sheets.length} 枚`, `図形・画像 ${images} 個（読み取り専用）`]
-  if (state.revision !== null) parts.unshift(`版 ${state.revision}`)
+  const parts: string[] = []
+  if (state.path) parts.push(state.path)
+  if (state.revision !== null) parts.push(`版 ${state.revision}`)
+  parts.push(`シート ${state.view.sheets.length} 枚`, `図形・画像 ${images} 個（読み取り専用）`)
   const summary = state.diff?.summary
   if (summary) {
     parts.push(
@@ -143,15 +186,13 @@ function showStatus(images: number, warnings: string[]) {
   }
 }
 
-async function load<T>(file: string): Promise<T> {
-  const response = await fetch(`/${file}`)
-  if (!response.ok) {
-    throw new Error(`${file} を読めません（${response.status}）。sier コマンドで書き出しましたか？`)
-  }
-  return response.json() as Promise<T>
+function note(text: string) {
+  status.textContent = text
 }
 
-main().catch((error: unknown) => {
+function showError(error: unknown) {
   status.textContent = `エラー: ${error instanceof Error ? error.message : String(error)}`
   console.error(error)
-})
+}
+
+main().catch(showError)

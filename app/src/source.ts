@@ -1,0 +1,113 @@
+// データの取り出し口。デスクトップ（Tauri）では Rust を直接呼び、
+// ブラウザでの開発時は `sier` コマンドが書き出した JSON を読む。
+
+import type { History, WorkbookDiff } from './diff'
+import type { ViewData } from './view'
+
+export interface Opened {
+  kind: 'xlsx' | 'sier'
+  path: string
+  view: ViewData
+  history?: History
+  revision?: number
+  diff?: WorkbookDiff
+}
+
+export interface RevisionView {
+  view: ViewData
+  diff?: WorkbookDiff
+}
+
+export interface Source {
+  /** デスクトップアプリとして動いているか（ファイルを開くボタンを出すか） */
+  readonly isDesktop: boolean
+  /** 起動時に表示するもの */
+  initial(): Promise<Opened>
+  /** 版の切り替え */
+  revision(path: string, revision: number): Promise<RevisionView>
+  /** ファイルを選んで開く（デスクトップのみ） */
+  openDialog?(): Promise<Opened | null>
+  /** 今の版を xlsx として書き出す（デスクトップのみ） */
+  exportDialog?(path: string, revision: number): Promise<string | null>
+}
+
+const isTauri = '__TAURI_INTERNALS__' in window
+
+export async function createSource(params: URLSearchParams): Promise<Source> {
+  return isTauri ? await desktopSource() : fileSource(params)
+}
+
+/** Tauri 版 */
+async function desktopSource(): Promise<Source> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  const { open, save } = await import('@tauri-apps/plugin-dialog')
+
+  const openPath = async (path: string) => invoke<Opened>('open_book', { path })
+
+  return {
+    isDesktop: true,
+    async initial() {
+      // 起動直後は何も開いていない。空のブックを見せる
+      return { kind: 'xlsx', path: '', view: { styles: [], sheets: [] } }
+    },
+    revision: (path, revision) => invoke<RevisionView>('open_revision', { path, revision }),
+    async openDialog() {
+      const selected = await open({
+        multiple: false,
+        filters: [
+          { name: '千代田セル / Excel', extensions: ['sier', 'xlsx', 'xlsm'] },
+        ],
+      })
+      if (typeof selected !== 'string') return null
+      return openPath(selected)
+    },
+    async exportDialog(path, revision) {
+      const target = await save({
+        title: '提出用の xlsx として書き出す（履歴なし）',
+        defaultPath: path.replace(/\.sier$/, '.xlsx'),
+        filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+      })
+      if (!target) return null
+      await invoke('export_xlsx', { sier: path, revision, output: target })
+      return target
+    },
+  }
+}
+
+/** ブラウザでの開発用。`sier app` / `sier view` が書き出した JSON を読む */
+function fileSource(params: URLSearchParams): Source {
+  const single = params.get('view')
+
+  return {
+    isDesktop: false,
+    async initial() {
+      if (single) {
+        return { kind: 'xlsx', path: single, view: await load<ViewData>(single) }
+      }
+      const history = await load<History>('revisions.json')
+      const head = history.revisions[0]
+      return {
+        kind: 'sier',
+        path: history.file,
+        history,
+        revision: head.id,
+        ...(await this.revision(history.file, head.id)),
+      }
+    },
+    async revision(_path, revision) {
+      const view = await load<ViewData>(`view-${revision}.json`)
+      const history = await load<History>('revisions.json')
+      const parent = history.revisions.find(r => r.id === revision)?.parent
+      const diff = parent == null ? undefined : await load<WorkbookDiff>(`diff-${parent}-${revision}.json`)
+      return { view, diff }
+    },
+  }
+}
+
+async function load<T>(file: string): Promise<T> {
+  const response = await fetch(`/${file}`)
+  if (!response.ok) {
+    throw new Error(`${file} を読めません（${response.status}）。sier コマンドで書き出しましたか？`)
+  }
+  return response.json() as Promise<T>
+}

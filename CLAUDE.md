@@ -31,7 +31,9 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
 | `crates/sier-render` | 図形の SVG 化と、表示用データ（JSON）の作成 |
 | `crates/sier-diff` | 正規化テキストへの投影と、版どうしの差分 |
 | `crates/sier-store` | `.sier`（履歴つき単一ファイル）の読み書き |
+| `crates/sier-app` | アプリの操作（開く・保存・履歴・差分）。コマンドと Tauri の共通土台 |
 | `crates/sier-cli` | コマンド `sier` |
+| `app/src-tauri` | デスクトップアプリ（Tauri）の殻 |
 | `app/` | Univer での表示（Vite + TypeScript） |
 | `samples/` | 互換回帰セット。`make_shapes_sample` / `make_styles_sample` で生成できる |
 
@@ -49,6 +51,12 @@ cd app && npm run dev            # http://localhost:5173/
 ```
 
 コマンドは `sier`（`crates/sier-cli`）に集約している。`view` / `save` / `log` / `export` / `diff` / `app`。
+
+デスクトップアプリ（Tauri）として動かす場合:
+
+```sh
+cd app && npm run app     # WSL では WSLg の画面に出る
+```
 
 開発は WSL 上。Windows 側のプログラム（ブラウザ、将来は Excel）は `powershell.exe` 経由で呼べる。
 

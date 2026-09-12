@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "画面に与える権限。ファイルを開く・保存するダイアログだけ。",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:default"]
+}

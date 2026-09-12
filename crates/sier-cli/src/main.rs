@@ -15,9 +15,8 @@ mod target;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
-use sier_diff::{canonical_workbook, diff_workbooks, render_html};
-use sier_ooxml::Package;
-use sier_store::{Store, default_author, write_atomic};
+use sier_diff::render_html;
+use sier_store::Store;
 
 use crate::target::Target;
 
@@ -97,11 +96,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
             xlsx,
             revision,
         } => export(&sier, &xlsx, revision),
-        Command::Diff {
-            before,
-            after,
-            out,
-        } => diff(&before, &after, &out),
+        Command::Diff { before, after, out } => diff(&before, &after, &out),
         Command::App { sier, out } => app::write_app_data(&sier, &out),
     }
 }
@@ -131,21 +126,12 @@ fn view(input: &str, out: &Path) -> Result<(), Failure> {
 }
 
 fn save(sier: &Path, xlsx: &Path, message: &str) -> Result<(), Failure> {
-    let package = Package::from_bytes(std::fs::read(xlsx)?)?;
-    let mut store = Store::open_or_create(sier)?;
-    let author = default_author();
-    let commit = store.commit(&package, &author, message)?;
-    let revision = commit.revision();
-
-    if commit.is_new() {
-        store.record_event(
-            Some(revision.id),
-            "import",
-            &format!("{} を取り込み", xlsx.display()),
-        )?;
+    let saved = sier_app::save(sier, xlsx, message)?;
+    let revision = &saved.revision;
+    if saved.created {
         println!(
-            "リビジョン {} を保存しました（パーツ {} 個、{author}）",
-            revision.id, revision.part_count
+            "リビジョン {} を保存しました（パーツ {} 個、{}）",
+            revision.id, revision.part_count, revision.author
         );
     } else {
         println!(
@@ -181,13 +167,7 @@ fn log(sier: &Path) -> Result<(), Failure> {
 }
 
 fn export(sier: &Path, xlsx: &Path, revision: Option<i64>) -> Result<(), Failure> {
-    let store = Store::open(sier)?;
-    let revision = match revision {
-        Some(id) => id,
-        None => store.head()?.ok_or("履歴がありません")?.id,
-    };
-    write_atomic(xlsx, &store.export_xlsx(revision)?)?;
-    store.record_event(Some(revision), "export", &xlsx.display().to_string())?;
+    let revision = sier_app::export(sier, revision, xlsx)?;
     println!(
         "リビジョン {revision} を {} に書き出しました（履歴なし）",
         xlsx.display()
@@ -196,9 +176,10 @@ fn export(sier: &Path, xlsx: &Path, revision: Option<i64>) -> Result<(), Failure
 }
 
 fn diff(before: &str, after: &str, out: &Path) -> Result<(), Failure> {
-    let old = canonical_workbook(&Target::parse(before)?.package()?)?;
-    let new = canonical_workbook(&Target::parse(after)?.package()?)?;
-    let diff = diff_workbooks(&old, &new);
+    let diff = sier_app::diff_packages(
+        &Target::parse(before)?.package()?,
+        &Target::parse(after)?.package()?,
+    )?;
 
     create_parent(out)?;
     std::fs::write(with_extension(out, "json"), serde_json::to_string(&diff)?)?;

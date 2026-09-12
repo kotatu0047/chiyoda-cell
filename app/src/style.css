@@ -10,6 +10,33 @@ body {
   font-family: 'Yu Gothic UI', 'Meiryo', sans-serif;
 }
 
+#toolbar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #eef1f5;
+  border-bottom: 1px solid #dde1e6;
+}
+
+#toolbar[hidden] {
+  display: none;
+}
+
+.tool {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 12px;
+  background: #fff;
+  border: 1px solid #c4c9d0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tool:hover {
+  background: #f5f8ff;
+  border-color: #2563eb;
+}
+
 #status {
   padding: 4px 12px;
   font-size: 12px;

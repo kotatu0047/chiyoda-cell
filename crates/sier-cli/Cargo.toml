@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 sier-ooxml.workspace = true
+sier-app = { path = "../sier-app" }
 sier-render = { path = "../sier-render" }
 sier-diff = { path = "../sier-diff" }
 sier-store = { path = "../sier-store" }

@@ -1,0 +1,21 @@
+[package]
+name = "chiyoda-app"
+version = "0.1.0"
+description = "千代田セル（Chiyoda Cell）のデスクトップアプリ"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chiyoda_app_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+sier-app = { path = "../../crates/sier-app" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
