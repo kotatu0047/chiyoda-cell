@@ -13,6 +13,9 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
 - **やり取り・コミットメッセージ・コード内のコメントは日本語で書く。**
 - 変更後は `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、
   `cargo test --workspace`、`app` では `npm run typecheck` と `npm test` を通す。
+- 画面の動きは `node tools/ui-check.mjs`（別の端末で `npm run dev` を上げておく）で点検できる。
+  ヘッドレスの Chrome で実際に操作して、「その編集が保存待ちに入るか」「保存できない操作を
+  ちゃんと警告するか」を確かめる。手順は `app/src/probe.ts`。
 
 ### 制約（重要）
 
@@ -56,6 +59,13 @@ cd app && npm run dev            # http://localhost:5173/
 コマンドは `sier`（`crates/sier-cli`）に集約している。
 `view` / `save` / `edit` / `apply` / `ls` / `log` / `export` / `diff` / `merge` / `push` / `pull` / `app`。
 `apply` は画面と同じ形の編集（JSON）をまとめて反映するので、画面を動かさずに動作を確かめられる。
+
+画面の点検（人が触らずに確かめる）:
+
+```sh
+cd app && npm run dev &          # 開発サーバ
+node tools/ui-check.mjs          # ヘッドレス Chrome で操作して合否を出す
+```
 
 デスクトップアプリ（Tauri）として動かす場合:
 

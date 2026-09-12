@@ -70,6 +70,7 @@ export function toSheetChange(
     subUnitName?: string
     color?: string | { rgb?: string }
     hidden?: number
+    autoHeightInfo?: number | Record<string, number | null>
     ySplit?: number
     xSplit?: number
     index?: number
@@ -97,6 +98,20 @@ export function toSheetChange(
     case 'sheet.mutation.set-worksheet-col-width':
       if (!sheet || !value.ranges) return null
       return { sheets: resizes(sheet, 'column', value.ranges, value.colWidth), workbook: [] }
+
+    // 「高さを自動調整に戻す」だけを、高さの指定を消すこととして保存する。
+    // （高さを指定したときも、自動調整を切る指示としてこれが一緒に届く）
+    case 'sheet.mutation.set-worksheet-row-is-auto-height': {
+      if (!sheet || !value.ranges) return null
+      const sheets: SheetEdit[] = []
+      for (const index of indexes('row', value.ranges)) {
+        const auto = typeof value.autoHeightInfo === 'number'
+          ? value.autoHeightInfo
+          : value.autoHeightInfo?.[String(index)]
+        if (auto === 1) sheets.push({ kind: 'resize', sheet, axis: 'row', index, size: null })
+      }
+      return { sheets, workbook: [] }
+    }
 
     case 'sheet.mutation.set-row-hidden':
     case 'sheet.mutation.set-row-visible':

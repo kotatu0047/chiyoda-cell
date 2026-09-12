@@ -602,6 +602,12 @@ async function render() {
 
   watchEdits(univerAPI, workbook)
   showStatus(images, warnings)
+
+  // 開発時だけ: ?probe=1 で、画面の点検を自動で走らせる（tools/ui-check.mjs から使う）
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('probe')) {
+    const { runProbe, showProbeResults } = await import('./probe')
+    showProbeResults(await runProbe(univerAPI, state))
+  }
 }
 
 /// 左パネルの上にタブを作り、中身を入れる場所を返す。
@@ -715,12 +721,13 @@ function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveW
 
     // 書式（値と同じ仕組みで届くので、触られたセルを覚えておく）
     const touched = touchedCells(event.id, event.params)
-    if (touched) {
-      const sheet = sheetName(touched.subUnitId)
-      if (sheet) {
-        for (const [row, col] of touched.cells) state.styleDirty.add(`${sheet},${row},${col}`)
-        renderToolbar()
+    if (touched.length > 0) {
+      for (const group of touched) {
+        const sheet = sheetName(group.subUnitId)
+        if (!sheet) continue
+        for (const [row, col] of group.cells) state.styleDirty.add(`${sheet},${row},${col}`)
       }
+      renderToolbar()
       return
     }
 
