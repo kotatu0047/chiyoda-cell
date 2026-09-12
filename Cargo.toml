@@ -11,6 +11,7 @@ publish = false
 sier-ooxml = { path = "crates/sier-ooxml" }
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 roxmltree = "0.21"
+similar = { version = "3", features = ["unicode"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

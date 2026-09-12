@@ -1,0 +1,13 @@
+[package]
+name = "sier-diff"
+version = "0.1.0"
+description = "xlsx を正規化テキストに投影し、版の差分を人が読める形にする"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sier-ooxml.workspace = true
+similar.workspace = true
+serde.workspace = true
+serde_json.workspace = true
