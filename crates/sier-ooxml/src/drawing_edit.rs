@@ -31,6 +31,16 @@ pub enum DrawingEdit {
         id: u32,
         text: String,
     },
+    /// 塗りと線の色を変える
+    SetStyle {
+        sheet: String,
+        id: u32,
+        /// `#rrggbb`、空文字は「なし」、省略は今のまま
+        fill: Option<String>,
+        line: Option<String>,
+        /// 線の太さ（px）
+        line_width: Option<f64>,
+    },
     Delete {
         sheet: String,
         id: u32,
@@ -47,6 +57,7 @@ impl DrawingEdit {
         match self {
             DrawingEdit::Move { sheet, .. }
             | DrawingEdit::SetText { sheet, .. }
+            | DrawingEdit::SetStyle { sheet, .. }
             | DrawingEdit::Delete { sheet, .. }
             | DrawingEdit::Insert { sheet, .. } => sheet,
         }
@@ -276,6 +287,26 @@ fn apply_to_drawing(part: &str, text: &str, edits: &[&DrawingEdit]) -> Result<St
                     ));
                 }
             }
+            DrawingEdit::SetStyle {
+                id,
+                fill,
+                line,
+                line_width,
+                ..
+            } => {
+                let Some(object) = object_of(root, *id) else {
+                    continue;
+                };
+                let Some(properties) = child(object, "spPr") else {
+                    continue;
+                };
+                rewrites.extend(style_rewrites(
+                    properties,
+                    fill.as_deref(),
+                    line.as_deref(),
+                    *line_width,
+                ));
+            }
             DrawingEdit::SetText {
                 id, text: value, ..
             } => {
@@ -383,6 +414,96 @@ fn text_body_xml(body: Node, text: &str) -> String {
         })
         .collect();
     format!("<xdr:txBody>{body_pr}<a:lstStyle/>{paragraphs}</xdr:txBody>")
+}
+
+/// 塗りと線の書き換え。`spPr` の中の該当部分だけを差し替える。
+fn style_rewrites(
+    properties: Node,
+    fill: Option<&str>,
+    line: Option<&str>,
+    line_width: Option<f64>,
+) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut rewrites = Vec::new();
+
+    // 塗り（既にあるものを差し替え、無ければ図形の形の直後に入れる）
+    if let Some(fill) = fill {
+        let new_fill = match fill {
+            "" => "<a:noFill/>".to_owned(),
+            color => format!(
+                r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
+                hex(color)
+            ),
+        };
+        let existing: Vec<Node> = elements(properties)
+            .filter(|n| {
+                matches!(
+                    n.tag_name().name(),
+                    "noFill" | "solidFill" | "gradFill" | "pattFill" | "blipFill" | "grpFill"
+                )
+            })
+            .collect();
+        match existing.split_first() {
+            Some((first, rest)) => {
+                rewrites.push((first.range(), new_fill));
+                for node in rest {
+                    rewrites.push((node.range(), String::new()));
+                }
+            }
+            None => {
+                let at = elements(properties)
+                    .find(|n| matches!(n.tag_name().name(), "prstGeom" | "custGeom"))
+                    .map_or(properties.range().start, |n| n.range().end);
+                rewrites.push((at..at, new_fill));
+            }
+        }
+    }
+
+    // 線
+    if line.is_some() || line_width.is_some() {
+        let existing = child(properties, "ln");
+        let width = line_width
+            .map(|px| format!(r#" w="{}""#, (px * EMU_PER_PX).round() as i64))
+            .or_else(|| {
+                existing
+                    .and_then(|n| n.attribute("w"))
+                    .map(|w| format!(r#" w="{w}""#))
+            })
+            .unwrap_or_default();
+        let is_fill = |name: &str| matches!(name, "noFill" | "solidFill" | "gradFill" | "pattFill");
+        let color = match line {
+            Some("") => "<a:noFill/>".to_owned(),
+            Some(color) => format!(
+                r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
+                hex(color)
+            ),
+            None => String::new(),
+        };
+        // 破線や矢印など、色以外の設定は残す
+        let keep: String = existing
+            .map(|n| {
+                elements(n)
+                    .filter(|c| line.is_none() || !is_fill(c.tag_name().name()))
+                    .map(|c| source_of(c).to_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let new_line = format!("<a:ln{width}>{color}{keep}</a:ln>");
+        match existing {
+            Some(node) => rewrites.push((node.range(), new_line)),
+            None => {
+                let at = elements(properties)
+                    .last()
+                    .map_or(properties.range().start, |n| n.range().end);
+                rewrites.push((at..at, new_line));
+            }
+        }
+    }
+    rewrites
+}
+
+/// `#rrggbb` → `RRGGBB`
+fn hex(color: &str) -> String {
+    color.trim_start_matches('#').to_uppercase()
 }
 
 /// もとの XML のその部分の文字列。

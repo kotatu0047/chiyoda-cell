@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use sier_ooxml::Worksheet;
 use sier_ooxml::drawing::{CellPoint, EMU_PER_PX};
+use sier_ooxml::units::{default_column_px, max_digit_width, pt_to_px, width_to_px};
 use sier_ooxml::workbook::Font;
 
 #[derive(Debug, Clone)]
@@ -24,8 +25,7 @@ impl SheetGrid {
         let mdw = max_digit_width(font);
         let default_col_width = match sheet.default_col_width {
             Some(w) => width_to_px(w, mdw),
-            // 指定が無いときの Excel の標準の列幅は 8.43 文字（+ 余白 5px）
-            None => (8.43 * mdw).round() + 5.0,
+            None => default_column_px(mdw),
         };
         let mut col_widths = BTreeMap::new();
         for range in &sheet.columns {
@@ -113,25 +113,6 @@ fn locate(mut pos: f64, size: impl Fn(u32) -> f64) -> (u32, f64) {
         pos -= s;
         index += 1;
     }
-}
-
-/// 既定フォントの最大数字幅（px）。実際の字形を測れないので、代表的なフォントの値で近似する。
-fn max_digit_width(font: &Font) -> f64 {
-    let japanese = !font.name.is_ascii()
-        || ["Yu Gothic", "Meiryo", "MS PGothic", "MS Gothic"]
-            .iter()
-            .any(|n| font.name.contains(n));
-    let at_11pt = if japanese { 8.0 } else { 7.0 };
-    (at_11pt * font.size / 11.0).round().max(5.0)
-}
-
-/// ファイル上の列幅（文字数単位）をピクセルにする（ECMA-376 の換算式）。
-fn width_to_px(width: f64, mdw: f64) -> f64 {
-    ((256.0 * width + (128.0 / mdw).trunc()) / 256.0 * mdw).trunc()
-}
-
-fn pt_to_px(pt: f64) -> f64 {
-    (pt * 96.0 / 72.0).round()
 }
 
 #[cfg(test)]

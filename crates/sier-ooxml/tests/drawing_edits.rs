@@ -118,6 +118,90 @@ fn changing_the_text_of_a_shape() {
 }
 
 #[test]
+fn changing_the_colours_of_a_shape() {
+    use sier_ooxml::drawing::Fill;
+
+    let mut package = sample("shapes-demo");
+    let (id, _) = first_shape_with_text(&drawing(&package));
+
+    apply_drawing_edits(
+        &mut package,
+        &[DrawingEdit::SetStyle {
+            sheet: "構成図".into(),
+            id,
+            fill: Some("#ffd966".into()),
+            line: Some("#c00000".into()),
+            line_width: Some(3.0),
+        }],
+    )
+    .unwrap();
+
+    let after = drawing(&round_trip(&package));
+    let Object::Shape(shape) = &after
+        .objects
+        .iter()
+        .find(|o| matches!(&o.object, Object::Shape(s) if s.id == id))
+        .unwrap()
+        .object
+    else {
+        unreachable!()
+    };
+    let theme = sier_ooxml::Theme::office();
+    let Some(Fill::Solid(fill)) = &shape.fill else {
+        panic!("塗りが付いていない: {:?}", shape.fill)
+    };
+    assert_eq!(fill.resolve(&theme, None).hex(), "#ffd966");
+    let Some(Fill::Solid(line)) = &shape.line.fill else {
+        panic!("線の色が付いていない")
+    };
+    assert_eq!(line.resolve(&theme, None).hex(), "#c00000");
+    assert_eq!(shape.line.width, Some(3 * 9525));
+}
+
+#[test]
+fn line_settings_other_than_colour_are_kept() {
+    let mut package = sample("shapes-demo");
+    // 破線のコネクタ（矢印つき）を探す
+    let source = drawing(&package);
+    let (id, _) = source
+        .objects
+        .iter()
+        .filter_map(|o| match &o.object {
+            Object::Shape(s) if s.line.dash.is_some() && s.line.tail.is_some() => {
+                Some((s.id, s.line.tail.clone()))
+            }
+            _ => None,
+        })
+        .next()
+        .expect("破線で矢印つきの図形が無い");
+
+    apply_drawing_edits(
+        &mut package,
+        &[DrawingEdit::SetStyle {
+            sheet: "構成図".into(),
+            id,
+            fill: None,
+            line: Some("#0070c0".into()),
+            line_width: None,
+        }],
+    )
+    .unwrap();
+
+    let after = drawing(&round_trip(&package));
+    let Object::Shape(shape) = &after
+        .objects
+        .iter()
+        .find(|o| matches!(&o.object, Object::Shape(s) if s.id == id))
+        .unwrap()
+        .object
+    else {
+        unreachable!()
+    };
+    assert_eq!(shape.line.dash.as_deref(), Some("dash"), "破線が消えている");
+    assert!(shape.line.tail.is_some(), "矢印が消えている");
+}
+
+#[test]
 fn deleting_a_shape() {
     let mut package = sample("shapes-demo");
     let before = drawing(&package);

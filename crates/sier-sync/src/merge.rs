@@ -95,27 +95,32 @@ pub fn plan(ours: &Store, theirs: &Store) -> Result<MergePlan> {
     let their_package = theirs.package(their_head.id)?;
 
     let mut notes = Vec::new();
-    // 相手が行を増減している場合は、まず同じ増減を自分側にも入れて、位置を合わせる
-    let structural = match &base_package {
-        Some(base) => row_operations(base, &our_package, &their_package, &mut notes)?,
-        None => Vec::new(),
+    // 行の増減をそろえて、3 つを同じ行番号の上に並べる
+    let alignment = match &base_package {
+        Some(base) => row_alignment(base, &our_package, &their_package, &mut notes)?,
+        None => RowAlignment::default(),
     };
 
-    // 位置を合わせた状態で、セルを見比べる
     let base_cells = match &base_package {
         Some(package) => {
             let mut aligned = package.clone();
-            apply_structural(&mut aligned, &structural)?;
+            apply_structural(&mut aligned, &alignment.ours)?;
+            apply_structural(&mut aligned, &alignment.theirs)?;
             cells_of(&aligned)?
         }
         None => Cells::new(),
     };
     let our_cells = {
         let mut aligned = our_package.clone();
-        apply_structural(&mut aligned, &structural)?;
+        apply_structural(&mut aligned, &alignment.theirs)?;
         cells_of(&aligned)?
     };
-    let their_cells = cells_of(&their_package)?;
+    let their_cells = {
+        let mut aligned = their_package.clone();
+        apply_structural(&mut aligned, &alignment.ours_in_theirs)?;
+        cells_of(&aligned)?
+    };
+    let structural = alignment.theirs;
 
     let mut automatic = Vec::new();
     let mut conflicts = Vec::new();
@@ -232,54 +237,175 @@ fn common_ancestor(ours: &Store, theirs: &Store) -> Result<Option<i64>> {
     Ok(None)
 }
 
-/// 相手が入れた・消した行を見つける。
+/// 行の増減をそろえるための計画。
 ///
-/// 行の中身（値の並び）を目印にして、祖先と相手を突き合わせる。自分側も行を増減している場合は、
-/// どちらに合わせるべきか決められないので、注意書きだけ出して何もしない。
-fn row_operations(
+/// 3 つ（祖先・自分・相手）を、両方の増減を反映した同じ行番号の上に並べるために使う。
+#[derive(Debug, Default)]
+struct RowAlignment {
+    /// 相手の増減を、自分側の行番号に直したもの
+    theirs: Vec<StructuralEdit>,
+    /// 自分の増減を、相手側の行番号に直したもの
+    ours_in_theirs: Vec<StructuralEdit>,
+    /// 自分の増減（祖先の行番号のまま）
+    ours: Vec<StructuralEdit>,
+}
+
+/// 入れた・消した行を見つけて、両方の増減を突き合わせる。
+///
+/// 行の中身（値の並び）を目印にして、祖先とそれぞれを比べる。両方が同じあたりの行を
+/// 増減している場合は、できるだけ取り込んだうえで注意書きを出す。
+fn row_alignment(
     base: &Package,
     ours: &Package,
     theirs: &Package,
     notes: &mut Vec<String>,
-) -> Result<Vec<StructuralEdit>> {
-    let mut operations = Vec::new();
+) -> Result<RowAlignment> {
+    let mut alignment = RowAlignment::default();
     let base_cells = cells_of(base)?;
     let our_cells = cells_of(ours)?;
     let their_cells = cells_of(theirs)?;
 
     for sheet in sheet_names(&base_cells) {
         let base_rows = row_signatures(&base_cells, sheet);
-        let our_rows = row_signatures(&our_cells, sheet);
-        let their_rows = row_signatures(&their_cells, sheet);
+        let our_operations = row_diff(&base_rows, &row_signatures(&our_cells, sheet));
+        let their_operations = row_diff(&base_rows, &row_signatures(&their_cells, sheet));
+        if our_operations.is_empty() && their_operations.is_empty() {
+            continue;
+        }
 
-        let theirs_changed = row_diff(&base_rows, &their_rows);
-        if theirs_changed.is_empty() {
-            continue;
-        }
-        if !row_diff(&base_rows, &our_rows).is_empty() {
+        let (theirs_here, overlapped) = remap(&their_operations, &our_operations);
+        let (ours_there, _) = remap(&our_operations, &their_operations);
+        if overlapped {
             notes.push(format!(
-                "シート「{sheet}」は両方で行が増減しているため、行の増減は取り込みません"
+                "シート「{sheet}」は近いところの行を両方で増減しています。取り込んだ結果を確かめてください"
             ));
-            continue;
         }
-        for operation in theirs_changed {
-            operations.push(match operation {
-                RowOperation::Inserted { at, count } => {
-                    StructuralEdit::insert_rows(sheet, at, count)
-                }
-                RowOperation::Deleted { at, count } => {
-                    StructuralEdit::delete_rows(sheet, at, count)
-                }
-            });
-        }
+        alignment.theirs.extend(to_edits(sheet, &theirs_here));
+        alignment
+            .ours_in_theirs
+            .extend(to_edits(sheet, &ours_there));
+        alignment.ours.extend(to_edits(sheet, &our_operations));
     }
-    Ok(operations)
+    Ok(alignment)
 }
 
+/// 行の増減 1 件（位置はすべて祖先の行番号）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowOperation {
     Inserted { at: u32, count: u32 },
     Deleted { at: u32, count: u32 },
+}
+
+impl RowOperation {
+    fn at(&self) -> u32 {
+        match self {
+            RowOperation::Inserted { at, .. } | RowOperation::Deleted { at, .. } => *at,
+        }
+    }
+}
+
+/// 片方の増減を、もう片方の増減を反映した後の行番号に直す。
+///
+/// 戻り値の 2 つめは、同じあたりの行がぶつかったかどうか（人に確かめてもらうため）。
+fn remap(operations: &[RowOperation], through: &[RowOperation]) -> (Vec<RowOperation>, bool) {
+    let mut result = Vec::new();
+    let mut overlapped = false;
+    for operation in operations {
+        match *operation {
+            RowOperation::Inserted { at, count } => {
+                let (position, inside) = map_position(at, through);
+                overlapped |= inside;
+                result.push(RowOperation::Inserted {
+                    at: position,
+                    count,
+                });
+            }
+            RowOperation::Deleted { at, count } => {
+                let removed = already_removed(at, count, through);
+                if removed >= count {
+                    // もう片方が同じ行を消しているので、することは無い
+                    overlapped = true;
+                    continue;
+                }
+                let inserted_inside = through.iter().any(|o| {
+                    matches!(o, RowOperation::Inserted { at: other, .. } if at < *other && *other < at + count)
+                });
+                let (position, inside) = map_position(at, through);
+                overlapped |= inside || removed > 0 || inserted_inside;
+                result.push(RowOperation::Deleted {
+                    at: position,
+                    count: count - removed,
+                });
+            }
+        }
+    }
+    (result, overlapped)
+}
+
+/// 祖先の行番号を、`through` の増減を反映した後の行番号に直す。
+fn map_position(row: u32, through: &[RowOperation]) -> (u32, bool) {
+    let mut delta: i64 = 0;
+    let mut inside = false;
+    for operation in through {
+        match *operation {
+            RowOperation::Inserted { at, count } => {
+                if at <= row {
+                    delta += i64::from(count);
+                }
+            }
+            RowOperation::Deleted { at, count } => {
+                if at + count <= row {
+                    delta -= i64::from(count);
+                } else if at < row {
+                    // 消された範囲の中なので、その手前に寄せる
+                    inside = true;
+                    delta -= i64::from(row - at);
+                }
+            }
+        }
+    }
+    ((i64::from(row) + delta).max(0) as u32, inside)
+}
+
+/// `through` によって既に消えている行の数。
+fn already_removed(at: u32, count: u32, through: &[RowOperation]) -> u32 {
+    let mut removed = 0;
+    for operation in through {
+        if let RowOperation::Deleted {
+            at: other,
+            count: other_count,
+        } = *operation
+        {
+            let start = at.max(other);
+            let end = (at + count).min(other + other_count);
+            if start < end {
+                removed += end - start;
+            }
+        }
+    }
+    removed.min(count)
+}
+
+/// 増減の並びを、順に反映できる形（前の反映で動いた分をずらしたもの）にする。
+fn to_edits(sheet: &str, operations: &[RowOperation]) -> Vec<StructuralEdit> {
+    let mut sorted = operations.to_vec();
+    sorted.sort_by_key(RowOperation::at);
+    let mut edits = Vec::new();
+    let mut delta: i64 = 0;
+    for operation in sorted {
+        let at = |at: u32| (i64::from(at) + delta).max(0) as u32;
+        match operation {
+            RowOperation::Inserted { at: row, count } => {
+                edits.push(StructuralEdit::insert_rows(sheet, at(row), count));
+                delta += i64::from(count);
+            }
+            RowOperation::Deleted { at: row, count } => {
+                edits.push(StructuralEdit::delete_rows(sheet, at(row), count));
+                delta -= i64::from(count);
+            }
+        }
+    }
+    edits
 }
 
 /// 中身のある行を「行番号と、その行の中身」の並びにする。
@@ -295,33 +421,37 @@ fn row_signatures(cells: &Cells, sheet: &str) -> Vec<(u32, String)> {
     rows.into_iter().collect()
 }
 
-/// 祖先と相手の行を突き合わせて、増えた行・消えた行を見つける。
+/// 祖先ともう一方の行を突き合わせて、増えた行・消えた行を祖先の行番号で表す。
 fn row_diff(base: &[(u32, String)], other: &[(u32, String)]) -> Vec<RowOperation> {
     let base_text: Vec<&str> = base.iter().map(|(_, text)| text.as_str()).collect();
     let other_text: Vec<&str> = other.iter().map(|(_, text)| text.as_str()).collect();
     let diff = TextDiff::from_slices(&base_text, &other_text);
 
     let mut operations = Vec::new();
+    // もう一方の行番号と祖先の行番号のずれ
+    let mut delta: i64 = 0;
     for op in diff.ops() {
         let (old_range, new_range) = (op.old_range(), op.new_range());
         match op.tag() {
             similar::DiffTag::Insert => {
-                // 相手にだけある行 → その位置に行が入った
-                let at = other[new_range.start].0;
-                operations.push(RowOperation::Inserted {
-                    at,
-                    count: new_range.len() as u32,
-                });
+                // もう一方にだけある行 → その位置に行が入った
+                let at = (i64::from(other[new_range.start].0) - delta).max(0) as u32;
+                let count = new_range.len() as u32;
+                operations.push(RowOperation::Inserted { at, count });
+                delta += i64::from(count);
             }
             similar::DiffTag::Delete => {
-                let at = base[old_range.start].0;
+                let count = old_range.len() as u32;
                 operations.push(RowOperation::Deleted {
-                    at,
-                    count: old_range.len() as u32,
+                    at: base[old_range.start].0,
+                    count,
                 });
+                delta -= i64::from(count);
             }
-            // 中身が変わっただけの行は、セル単位で見る
-            similar::DiffTag::Equal | similar::DiffTag::Replace => {}
+            // 中身が変わっただけの行は、セル単位で見る（数が違う分はずれとして覚えておく）
+            similar::DiffTag::Equal | similar::DiffTag::Replace => {
+                delta += new_range.len() as i64 - old_range.len() as i64;
+            }
         }
     }
     operations

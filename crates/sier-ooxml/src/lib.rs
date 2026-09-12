@@ -15,11 +15,14 @@ pub mod geometry;
 mod package;
 pub mod references;
 pub mod rels;
+pub mod sheet_edit;
 pub mod structure;
 pub mod style_write;
 pub mod styles;
 pub mod theme;
+pub mod units;
 pub mod workbook;
+pub mod workbook_edit;
 pub mod worksheet;
 mod xml;
 

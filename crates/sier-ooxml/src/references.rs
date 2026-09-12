@@ -188,6 +188,59 @@ pub fn shift_formula(
     out
 }
 
+/// 数式の中のシート名を置き換える（シート名を変えたとき用）。
+pub fn rename_sheet_in_formula(formula: &str, old: &str, new: &str) -> String {
+    let chars: Vec<char> = formula.chars().collect();
+    let mut out = String::with_capacity(formula.len());
+    let mut i = 0;
+
+    while i < chars.len() {
+        // 文字列リテラルはそのまま
+        if chars[i] == '"' {
+            out.push('"');
+            i += 1;
+            while i < chars.len() {
+                out.push(chars[i]);
+                let done = chars[i] == '"';
+                i += 1;
+                if done {
+                    break;
+                }
+            }
+            continue;
+        }
+
+        if let Some((sheet, length)) = read_sheet_prefix(&chars, i) {
+            if sheet == old {
+                out.push_str(&quote_sheet_name(new));
+                out.push('!');
+            } else {
+                out.push_str(&chars[i..i + length].iter().collect::<String>());
+            }
+            i += length;
+            continue;
+        }
+
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// 数式の中で使えるシート名（空白や記号があれば `'` で囲む）。
+pub fn quote_sheet_name(name: &str) -> String {
+    let plain = !name.is_empty()
+        && !name.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+    if plain {
+        name.to_owned()
+    } else {
+        format!("'{}'", name.replace('\'', "''"))
+    }
+}
+
 /// 参照を 1 つ書き出して、進んだ文字数を返す。
 fn copy_reference(
     chars: &[char],
@@ -422,6 +475,28 @@ mod tests {
         // 数式があるシート自身への参照（シート名なし）は、そのシートが対象のときだけ
         assert_eq!(shift_formula("A3", &shift, "計算", "表紙"), "A3");
         assert_eq!(shift_formula("A3", &shift, "表紙", "表紙"), "A4");
+    }
+
+    #[test]
+    fn sheet_names_can_be_renamed() {
+        assert_eq!(
+            rename_sheet_in_formula("計算!A3+他!A3", "計算", "新計算"),
+            "新計算!A3+他!A3"
+        );
+        // 空白のある名前は引用符で囲む
+        assert_eq!(
+            rename_sheet_in_formula("計算!A3", "計算", "新 計算"),
+            "'新 計算'!A3"
+        );
+        assert_eq!(
+            rename_sheet_in_formula("'古い 名前'!A3*2", "古い 名前", "新名"),
+            "新名!A3*2"
+        );
+        // 文字列の中はそのまま
+        assert_eq!(
+            rename_sheet_in_formula(r#"IF(A1>0,"計算!A3","")"#, "計算", "新"),
+            r#"IF(A1>0,"計算!A3","")"#
+        );
     }
 
     #[test]

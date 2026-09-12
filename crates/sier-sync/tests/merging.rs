@@ -268,28 +268,74 @@ fn a_row_inserted_by_the_other_side_is_brought_over() {
     );
 }
 
-/// 両方が行を増減している場合は、行の増減は取り込まず、注意書きを出す。
+/// 両方が離れた場所に行を入れた場合は、どちらの行も取り込む。
 #[test]
-fn both_sides_changing_rows_is_reported() {
+fn rows_inserted_by_both_sides_are_brought_over() {
     let dir = tempfile::tempdir().unwrap();
     let (ours, theirs) = two_copies(dir.path());
 
-    for (path, author, at) in [(&ours, "山田", 5), (&theirs, "佐藤", 6)] {
+    for (path, author, at, label) in [
+        (&ours, "山田", 5, "自分が足した行"),
+        (&theirs, "佐藤", 8, "相手が足した行"),
+    ] {
         let mut store = Store::open(path).unwrap();
         let head = store.head().unwrap().unwrap();
         let mut package = store.package(head.id).unwrap();
         apply_structural(&mut package, &[StructuralEdit::insert_rows(SHEET, at, 1)]).unwrap();
-        apply_edits(&mut package, &[text(SHEET, at, 0, "追加")]).unwrap();
+        apply_edits(&mut package, &[text(SHEET, at, 0, label)]).unwrap();
         store.commit(&package, author, "行を追加").unwrap();
+    }
+
+    let mut our_store = Store::open(&ours).unwrap();
+    let their_store = Store::open(&theirs).unwrap();
+    let plan = merge::plan(&our_store, &their_store).unwrap();
+
+    assert_eq!(
+        plan.structural.len(),
+        1,
+        "相手の行の挿入が取り込まれていない"
+    );
+    assert!(plan.is_clean(), "衝突しないはず: {:?}", plan.conflicts);
+
+    let merged = merge::apply(&mut our_store, &plan, &[], "取り込み", "山田").unwrap();
+    // 自分の行はそのまま、相手の行は自分の挿入のぶん 1 行下がって入る
+    assert_eq!(
+        value_at(&our_store, merged.id, 5, 0),
+        Some(Value::Text("自分が足した行".into()))
+    );
+    assert_eq!(
+        value_at(&our_store, merged.id, 9, 0),
+        Some(Value::Text("相手が足した行".into()))
+    );
+}
+
+/// 同じあたりの行を両方が増減した場合は、取り込んだうえで注意書きを出す。
+#[test]
+fn rows_changed_at_the_same_place_are_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ours, theirs) = two_copies(dir.path());
+
+    // 自分は 5 行目を、相手は 5〜6 行目を消す（重なっている）
+    for (path, author, count) in [(&ours, "山田", 1), (&theirs, "佐藤", 2)] {
+        let mut store = Store::open(path).unwrap();
+        let head = store.head().unwrap().unwrap();
+        let mut package = store.package(head.id).unwrap();
+        apply_structural(
+            &mut package,
+            &[StructuralEdit::delete_rows(SHEET, 5, count)],
+        )
+        .unwrap();
+        store.commit(&package, author, "行を消した").unwrap();
     }
 
     let our_store = Store::open(&ours).unwrap();
     let their_store = Store::open(&theirs).unwrap();
     let plan = merge::plan(&our_store, &their_store).unwrap();
 
-    assert!(plan.structural.is_empty());
+    // 自分が消した 1 行は数に入れず、残りの 1 行だけを消す
+    assert_eq!(plan.structural.len(), 1, "{:?}", plan.structural);
     assert!(
-        plan.notes.iter().any(|n| n.contains("両方で行が増減")),
+        plan.notes.iter().any(|n| n.contains("近いところの行")),
         "注意書きが無い: {:?}",
         plan.notes
     );
