@@ -41,7 +41,7 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
 | `crates/sier-cli` | コマンド `sier` |
 | `app/src-tauri` | デスクトップアプリ（Tauri）の殻 |
 | `app/` | Univer での表示（Vite + TypeScript） |
-| `samples/` | 互換回帰セット。`make_shapes_sample` / `make_styles_sample` で生成できる |
+| `samples/` | 互換回帰セット。`make_shapes_sample` / `make_styles_sample` / `make_features_sample` で生成できる |
 
 ### 動かし方
 

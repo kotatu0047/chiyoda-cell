@@ -6,7 +6,7 @@
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
 
-use crate::references::{Axis, Shift, shift_formula, shift_range_ref, shift_sqref};
+use crate::references::{Axis, Shift, shift_cell_ref, shift_formula, shift_range_ref, shift_sqref};
 use crate::rels::Relationships;
 use crate::worksheet::parse_cell_ref;
 use crate::xml::{self, attr_u32, child, children, elements};
@@ -82,6 +82,8 @@ fn apply_one(package: &mut Package, edit: &StructuralEdit) -> Result<()> {
 
     rewrite_defined_names(package, &workbook.part, &edit.sheet, &edit.shift)?;
     rewrite_drawings(package, &target.part, &edit.shift)?;
+    rewrite_tables(package, &target.part, &edit.shift)?;
+    rewrite_notes(package, &target.part, &edit.shift)?;
     Ok(())
 }
 
@@ -174,13 +176,38 @@ fn rewrite_target_sheet(part: &str, text: &str, sheet: &str, shift: &Shift) -> R
         ("pane", "topLeftCell"),
         ("selection", "activeCell"),
     ] {
+        let mut emptied = 0;
         for node in root.descendants().filter(|n| n.has_tag_name(element)) {
-            if attribute == "sqref" {
-                if let Some(value) = node.attribute(attribute) {
-                    rewrites.attribute(node, attribute, &shift_sqref(value, shift));
-                }
-            } else {
+            if attribute != "sqref" {
                 rewrite_range_attribute(&mut rewrites, node, attribute, shift);
+                continue;
+            }
+            let Some(value) = node.attribute(attribute) else {
+                continue;
+            };
+            let moved = shift_sqref(value, shift);
+            match (moved.is_empty(), element) {
+                // 範囲がすべて消えた設定は、空のまま残すと Excel が開けない
+                (true, "dataValidation" | "conditionalFormatting") => {
+                    rewrites.remove(node);
+                    emptied += 1;
+                }
+                // 選択位置は、とりあえず先頭に戻す
+                (true, _) => rewrites.attribute(node, attribute, "A1"),
+                (false, _) => rewrites.attribute(node, attribute, &moved),
+            }
+        }
+        // 入れ物の個数を直す（`<dataValidations count="2">`）
+        if emptied > 0
+            && let Some(list) = root
+                .descendants()
+                .find(|n| n.has_tag_name(format!("{element}s").as_str()))
+        {
+            let count = attr_u32(list, "count").unwrap_or(0).saturating_sub(emptied);
+            if count == 0 {
+                rewrites.remove(list);
+            } else {
+                rewrites.attribute(list, "count", &count.to_string());
             }
         }
     }
@@ -401,6 +428,127 @@ fn rewrite_drawings(package: &mut Package, sheet_part: &str, shift: &Shift) -> R
     }
     package.set_part(&part, rewrites.apply(&text).into_bytes());
     Ok(())
+}
+
+/// Excel の「テーブル」の範囲（`xl/tables/table1.xml`）をずらす。
+fn rewrite_tables(package: &mut Package, sheet_part: &str, shift: &Shift) -> Result<()> {
+    let rels = Relationships::read(package, sheet_part)?;
+    let tables: Vec<String> = rels
+        .items
+        .iter()
+        .filter(|r| r.rel_type.rsplit('/').next() == Some("table"))
+        .map(|r| r.target.clone())
+        .filter(|target| package.contains(target))
+        .collect();
+
+    for part in tables {
+        let text = xml::read_text(package, &part)?;
+        let document = xml::parse(&part, &text)?;
+        let mut rewrites = Rewrites::new();
+        // テーブル自身と、その中のオートフィルタの範囲
+        for node in document.root_element().descendants() {
+            if !matches!(node.tag_name().name(), "table" | "autoFilter") {
+                continue;
+            }
+            if let Some(reference) = node.attribute("ref")
+                && let Some(moved) = shift_range_ref(reference, shift)
+                && moved != reference
+            {
+                rewrites.attribute(node, "ref", &moved);
+            }
+        }
+        package.set_part(&part, rewrites.apply(&text).into_bytes());
+    }
+    Ok(())
+}
+
+/// メモ（コメント）の位置をずらす。本体（`xl/comments1.xml`）と、置き場所の VML の両方。
+fn rewrite_notes(package: &mut Package, sheet_part: &str, shift: &Shift) -> Result<()> {
+    let rels = Relationships::read(package, sheet_part)?;
+
+    if let Some(comments) = rels.by_type_suffix("comments")
+        && package.contains(&comments.target)
+    {
+        let part = comments.target.clone();
+        let text = xml::read_text(package, &part)?;
+        let document = xml::parse(&part, &text)?;
+        let mut rewrites = Rewrites::new();
+        for comment in document
+            .root_element()
+            .descendants()
+            .filter(|n| n.has_tag_name("comment"))
+        {
+            if let Some(reference) = comment.attribute("ref") {
+                match shift_cell_ref(reference, shift) {
+                    // 消えた行・列にあったメモは、そのまま残すと別のセルを指してしまう
+                    Some(moved) if moved != reference => rewrites.attribute(comment, "ref", &moved),
+                    None => rewrites.remove(comment),
+                    Some(_) => {}
+                }
+            }
+        }
+        package.set_part(&part, rewrites.apply(&text).into_bytes());
+    }
+
+    if let Some(vml) = rels.by_type_suffix("vmlDrawing")
+        && package.contains(&vml.target)
+    {
+        let part = vml.target.clone();
+        let text = xml::read_text(package, &part)?;
+        package.set_part(&part, rewrite_vml(&part, &text, shift)?.into_bytes());
+    }
+    Ok(())
+}
+
+/// メモの吹き出しの置き場所（VML）。`<x:Row>` と `<x:Anchor>` に行・列が書いてある。
+fn rewrite_vml(part: &str, text: &str, shift: &Shift) -> Result<String> {
+    let document = xml::parse(part, text)?;
+    let name = if shift.axis == Axis::Row {
+        "Row"
+    } else {
+        "Column"
+    };
+    let mut rewrites = Rewrites::new();
+
+    for node in document.root_element().descendants() {
+        match node.tag_name().name() {
+            tag if tag == name => {
+                if let Ok(index) = xml::text_content(node).trim().parse::<u32>() {
+                    let moved = shift.index(index).unwrap_or(shift.at);
+                    if moved != index {
+                        rewrites.text(node, &moved.to_string());
+                    }
+                }
+            }
+            // 左の列, 左の余白, 上の行, 上の余白, 右の列, 右の余白, 下の行, 下の余白
+            "Anchor" => {
+                let numbers: Vec<i64> = xml::text_content(node)
+                    .split(',')
+                    .filter_map(|n| n.trim().parse().ok())
+                    .collect();
+                if numbers.len() != 8 {
+                    continue;
+                }
+                let positions: [usize; 2] = if shift.axis == Axis::Row {
+                    [2, 6]
+                } else {
+                    [0, 4]
+                };
+                let mut moved = numbers.clone();
+                for at in positions {
+                    if let Ok(index) = u32::try_from(numbers[at]) {
+                        moved[at] = i64::from(shift.index(index).unwrap_or(shift.at));
+                    }
+                }
+                if moved != numbers {
+                    let joined: Vec<String> = moved.iter().map(i64::to_string).collect();
+                    rewrites.text(node, &joined.join(", "));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(rewrites.apply(text))
 }
 
 fn escape(text: &str) -> String {
