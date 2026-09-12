@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"画面に与える権限。ファイルを開く・保存するダイアログだけ。","local":true,"windows":["main"],"permissions":["core:default","dialog:default"]}}

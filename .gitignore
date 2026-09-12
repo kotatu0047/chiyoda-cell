@@ -8,8 +8,8 @@ dist/
 .vite/
 *.tsbuildinfo
 
-# Tauri
-src-tauri/gen/schemas/
+# Tauri（ビルド時に作り直される）
+**/src-tauri/gen/schemas/
 
 # テスト用の実ファイル（客先・社内の仕様書は機密の可能性があるため共有しない）
 samples/private/
