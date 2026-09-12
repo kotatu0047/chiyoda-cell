@@ -3185,6 +3185,7 @@ version = "0.1.0"
 dependencies = [
  "roxmltree",
  "rust_xlsxwriter",
+ "serde",
  "thiserror 2.0.20",
  "zip",
 ]

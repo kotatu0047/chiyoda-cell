@@ -18,6 +18,26 @@ export interface RevisionView {
   diff?: WorkbookDiff
 }
 
+/** セル 1 つの書き換え（Rust 側の CellEdit と同じ形） */
+export interface CellEdit {
+  sheet: string
+  row: number
+  col: number
+  value:
+    | { type: 'text', value: string }
+    | { type: 'number', value: number }
+    | { type: 'bool', value: boolean }
+    | { type: 'empty' }
+}
+
+export interface SaveResult {
+  kind: 'sier' | 'xlsx'
+  path: string
+  editedCells: number
+  created: boolean
+  revision?: { id: number }
+}
+
 export interface Source {
   /** デスクトップアプリとして動いているか（ファイルを開くボタンを出すか） */
   readonly isDesktop: boolean
@@ -29,6 +49,12 @@ export interface Source {
   openDialog?(): Promise<Opened | null>
   /** 今の版を xlsx として書き出す（デスクトップのみ） */
   exportDialog?(path: string, revision: number): Promise<string | null>
+  /** 編集を保存する（デスクトップのみ） */
+  saveEdits?(path: string, edits: CellEdit[], message: string): Promise<SaveResult>
+  /** xlsx の履歴を取り始める（デスクトップのみ） */
+  startHistory?(xlsx: string): Promise<Opened>
+  /** 履歴を読み直す（デスクトップのみ） */
+  history?(path: string): Promise<History>
 }
 
 const isTauri = '__TAURI_INTERNALS__' in window
@@ -61,6 +87,9 @@ async function desktopSource(): Promise<Source> {
       if (typeof selected !== 'string') return null
       return openPath(selected)
     },
+    saveEdits: (path, edits, message) => invoke<SaveResult>('save_edits', { path, edits, message }),
+    startHistory: xlsx => invoke<Opened>('start_history', { xlsx }),
+    history: path => invoke<History>('history', { path }),
     async exportDialog(path, revision) {
       const target = await save({
         title: '提出用の xlsx として書き出す（履歴なし）',

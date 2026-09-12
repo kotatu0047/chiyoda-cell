@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sier_app::{History, Opened, RevisionView, Saved};
+use sier_app::{CellEdit, History, Opened, RevisionView, SaveResult, Saved};
 
 /// 画面には文字列でエラーを返す（そのまま表示できるように）。
 type Answer<T> = Result<T, String>;
@@ -40,6 +40,19 @@ fn export_xlsx(sier: PathBuf, revision: Option<i64>, output: PathBuf) -> Answer<
     fail(sier_app::export(&sier, revision, &output))
 }
 
+/// 画面での編集を保存する（`.sier` なら新しい版、xlsx ならそのファイルを書き換える）。
+#[tauri::command]
+fn save_edits(path: PathBuf, edits: Vec<CellEdit>, message: String) -> Answer<SaveResult> {
+    fail(sier_app::save_edits(&path, &edits, &message))
+}
+
+/// xlsx の履歴を取り始める（同じ場所に `.sier` を作る）。
+#[tauri::command]
+fn start_history(xlsx: PathBuf) -> Answer<Opened> {
+    let (sier, _saved) = fail(sier_app::start_history(&xlsx))?;
+    fail(sier_app::open(&sier))
+}
+
 /// `.sier` を新しく作るときの既定のファイル名（同じ名前の xlsx から作る想定）。
 #[tauri::command]
 fn sier_path_for(xlsx: PathBuf) -> String {
@@ -59,6 +72,8 @@ pub fn run() {
             open_revision,
             history,
             save_xlsx,
+            save_edits,
+            start_history,
             export_xlsx,
             sier_path_for
         ])

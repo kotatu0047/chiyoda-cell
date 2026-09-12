@@ -11,7 +11,7 @@ import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
-import { createSource, type Opened, type Source } from './source'
+import { createSource, type CellEdit, type Opened, type Source } from './source'
 import type { ViewData } from './view'
 import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -31,9 +31,13 @@ interface State {
   view: ViewData
   diff: WorkbookDiff | null
   univer: Univer | null
+  /** まだ保存していない編集（キーは シート名,行,列） */
+  edits: Map<string, CellEdit>
 }
 
 let state: State
+/** 履歴パネルを描き直す（表示の切り替えを取り消したときなどに使う） */
+let renderHistoryPanel: () => void = () => {}
 
 async function main() {
   const source = await createSource(new URLSearchParams(location.search))
@@ -47,7 +51,14 @@ async function main() {
     view: opened.view,
     diff: opened.diff ?? null,
     univer: null,
+    edits: new Map(),
   }
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+      event.preventDefault()
+      void saveEdits().catch(showError)
+    }
+  })
   renderToolbar()
   await render()
 }
@@ -64,6 +75,22 @@ function renderToolbar() {
       if (opened) await show(opened)
     }),
   )
+  if (state.path) {
+    const save = button('保存（Ctrl+S）', saveEdits)
+    save.disabled = state.edits.size === 0
+    toolbar.append(save)
+  }
+  if (state.path && !state.history) {
+    toolbar.append(
+      button('履歴を取り始める', async () => {
+        const opened = await state.source.startHistory?.(state.path)
+        if (opened) {
+          await show(opened)
+          note(`${opened.path} を作り、今の内容を最初の版として保存しました`)
+        }
+      }),
+    )
+  }
   if (state.history && state.revision !== null) {
     toolbar.append(
       button('xlsx で書き出す', async () => {
@@ -71,6 +98,34 @@ function renderToolbar() {
         if (target) note(`${target} に書き出しました（履歴なし）`)
       }),
     )
+  }
+  if (state.edits.size > 0) {
+    toolbar.append(label(`未保存の変更 ${state.edits.size} セル`))
+  }
+}
+
+function label(text: string): HTMLElement {
+  const node = document.createElement('span')
+  node.className = 'tool-label'
+  node.textContent = text
+  return node
+}
+
+/// 画面での編集を保存する。保存後は、保存された状態を読み直して表示する。
+async function saveEdits() {
+  if (!state.source.saveEdits || state.edits.size === 0) return
+  const message = state.history ? prompt('この保存のメモ（任意）', '') ?? '' : ''
+  const result = await state.source.saveEdits(state.path, [...state.edits.values()], message)
+  state.edits.clear()
+
+  if (result.kind === 'sier' && result.revision) {
+    const history = await state.source.history?.(state.path)
+    if (history) state.history = history
+    await select(result.revision.id)
+    note(`版 ${result.revision.id} として保存しました（${result.editedCells} セル）`)
+  } else {
+    note(`${result.path} に保存しました（${result.editedCells} セル）`)
+    renderToolbar()
   }
 }
 
@@ -119,6 +174,7 @@ async function render() {
   }
 
   const diff = state.highlight ? state.diff : null
+  state.edits.clear()
   univer.createUnit(UniverInstanceType.UNIVER_SHEET, toWorkbookData(state.view, diff))
   const univerAPI = FUniver.newAPI(univer)
   const workbook = univerAPI.getActiveWorkbook()!
@@ -147,10 +203,16 @@ async function render() {
   }
 
   panel.hidden = state.history === null
-  if (state.history && state.revision !== null) {
+  renderHistoryPanel = () => {
+    if (!state.history || state.revision === null) return
     renderHistory(panel, state.history, state.revision, state.highlight, state.diff, {
       onSelect: revision => void select(revision).catch(showError),
       onToggleHighlight: (enabled) => {
+        // 画面を作り直すので、保存していない編集は消えてしまう
+        if (state.edits.size > 0 && !confirm('保存していない編集があります。破棄して表示を切り替えますか？')) {
+          renderHistoryPanel()
+          return
+        }
         state.highlight = enabled
         void render().catch(showError)
       },
@@ -162,8 +224,40 @@ async function render() {
       },
     })
   }
+  renderHistoryPanel()
 
+  watchEdits(univerAPI, workbook)
   showStatus(images, warnings)
+}
+
+/// セルの編集を拾って覚えておく（保存するまでファイルには書かない）。
+function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveWorkbook']>) {
+  univerAPI.addEvent(univerAPI.Event.SheetValueChanged, (params) => {
+    for (const range of params.effectedRanges) {
+      const sheet = range.getSheetName()
+      const top = range.getRow()
+      const left = range.getColumn()
+      for (let row = 0; row < range.getHeight(); row++) {
+        for (let col = 0; col < range.getWidth(); col++) {
+          const cell = workbook!.getSheetByName(sheet)?.getRange(top + row, left + col)
+          state.edits.set(`${sheet},${top + row},${left + col}`, {
+            sheet,
+            row: top + row,
+            col: left + col,
+            value: editValue(cell?.getValue()),
+          })
+        }
+      }
+    }
+    renderToolbar()
+  })
+}
+
+function editValue(value: unknown): CellEdit['value'] {
+  if (typeof value === 'string' && value !== '') return { type: 'text', value }
+  if (typeof value === 'number') return { type: 'number', value }
+  if (typeof value === 'boolean') return { type: 'bool', value }
+  return { type: 'empty' }
 }
 
 function showStatus(images: number, warnings: string[]) {

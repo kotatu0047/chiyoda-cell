@@ -9,12 +9,14 @@ mod error;
 mod model;
 
 pub use error::{Error, Result};
-pub use model::{History, Opened, RevisionInfo, RevisionView, Saved};
+pub use model::{History, Opened, RevisionInfo, RevisionView, SaveResult, Saved};
+pub use sier_ooxml::edit::{CellEdit, EditValue};
 
 use std::path::Path;
 
 use sier_diff::{WorkbookDiff, canonical_workbook, diff_workbooks};
 use sier_ooxml::Package;
+use sier_ooxml::edit::apply_edits;
 use sier_render::View;
 use sier_store::{Store, default_author};
 
@@ -78,6 +80,45 @@ pub fn save(sier: &Path, xlsx: &Path, message: &str) -> Result<Saved> {
         created: commit.is_new(),
         revision: RevisionInfo::from_store(&revision, None),
     })
+}
+
+/// 画面での編集を保存する。
+///
+/// `.sier` なら新しいリビジョンを積む。xlsx をそのまま開いている場合は、そのファイルを
+/// 書き換える（履歴は残らない。履歴を残すには [`start_history`] で `.sier` にする）。
+pub fn save_edits(path: &Path, edits: &[CellEdit], message: &str) -> Result<SaveResult> {
+    if is_sier(path) {
+        let mut store = Store::open(path)?;
+        let head = store.head()?.ok_or(Error::NoRevisions)?;
+        let mut package = store.package(head.id)?;
+        let changed = apply_edits(&mut package, edits)?;
+        let commit = store.commit(&package, &default_author(), message)?;
+        return Ok(SaveResult {
+            kind: "sier",
+            path: path.display().to_string(),
+            edited_cells: changed,
+            created: commit.is_new(),
+            revision: Some(RevisionInfo::from_store(commit.revision(), None)),
+        });
+    }
+
+    let mut package = Package::from_bytes(std::fs::read(path)?)?;
+    let changed = apply_edits(&mut package, edits)?;
+    sier_store::write_atomic(path, &package.to_bytes()?)?;
+    Ok(SaveResult {
+        kind: "xlsx",
+        path: path.display().to_string(),
+        edited_cells: changed,
+        created: false,
+        revision: None,
+    })
+}
+
+/// xlsx の履歴を取り始める。同じ場所に `.sier` を作り、今の内容を最初の版として保存する。
+pub fn start_history(xlsx: &Path) -> Result<(std::path::PathBuf, Saved)> {
+    let sier = xlsx.with_extension("sier");
+    let saved = save(&sier, xlsx, "初版（xlsx から取り込み）")?;
+    Ok((sier, saved))
 }
 
 /// 版を履歴なしの xlsx として書き出す（客提出用）。

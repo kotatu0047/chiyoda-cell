@@ -69,6 +69,20 @@ impl RevisionInfo {
     }
 }
 
+/// 編集を保存した結果。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveResult {
+    /// `sier`（履歴に積んだ） / `xlsx`（ファイルを書き換えた）
+    pub kind: &'static str,
+    pub path: String,
+    pub edited_cells: usize,
+    /// 新しい版を作ったか
+    pub created: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<RevisionInfo>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Saved {

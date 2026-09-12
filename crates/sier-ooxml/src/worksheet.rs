@@ -195,6 +195,19 @@ pub fn parse_cell_ref(reference: &str) -> Option<(u32, u32)> {
     Some((row.checked_sub(1)?, col - 1))
 }
 
+/// (2, 1) → `B3`（`parse_cell_ref` の逆）。
+pub fn cell_ref(row: u32, col: u32) -> String {
+    let mut letters = Vec::new();
+    let mut n = col + 1;
+    while n > 0 {
+        let rest = (n - 1) % 26;
+        letters.push(b'A' + rest as u8);
+        n = (n - 1) / 26;
+    }
+    letters.reverse();
+    format!("{}{}", String::from_utf8_lossy(&letters), row + 1)
+}
+
 /// `A1:C3` → 範囲。`A1` のような単一セルも受け付ける。
 pub fn parse_range(reference: &str) -> Option<CellRange> {
     let (a, b) = reference.split_once(':').unwrap_or((reference, reference));
@@ -211,6 +224,14 @@ pub fn parse_range(reference: &str) -> Option<CellRange> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_reference_round_trip() {
+        for (row, col, text) in [(0, 0, "A1"), (2, 1, "B3"), (9, 26, "AA10"), (0, 701, "ZZ1")] {
+            assert_eq!(cell_ref(row, col), text);
+            assert_eq!(parse_cell_ref(text), Some((row, col)));
+        }
+    }
 
     #[test]
     fn cell_references() {
