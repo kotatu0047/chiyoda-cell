@@ -12,7 +12,7 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
   リモートへの push や外部への公開は、別途確認してから行う。
 - **やり取り・コミットメッセージ・コード内のコメントは日本語で書く。**
 - 変更後は `cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、
-  `cargo test --workspace`、`app` では `npx tsc --noEmit` を通す。
+  `cargo test --workspace`、`app` では `npm run typecheck` と `npm test` を通す。
 
 ### 制約（重要）
 
