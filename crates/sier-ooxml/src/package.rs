@@ -66,6 +66,17 @@ impl Package {
         Ok(Self { source, entries })
     }
 
+    /// パーツの一覧から新しいパッケージを組み立てる（`.sier` からの復元用）。
+    pub fn from_parts(parts: impl IntoIterator<Item = (String, Vec<u8>)>) -> Result<Self> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, data) in parts {
+            writer.start_file(name, options)?;
+            writer.write_all(&data)?;
+        }
+        Self::from_bytes(writer.finish()?.into_inner())
+    }
+
     pub fn part_names(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|e| e.name.as_str())
     }

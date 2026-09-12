@@ -3,12 +3,15 @@
 //! セルの構造ではなく、正規化したテキストを比べるのが要点（§8.1）。
 //! - xlsx から正規化テキストを作るのが [`canonical`]
 //! - 正規化テキストどうしを比べるのが [`diff`]
+//! - 差分を人が読む HTML にするのが [`html`]
 
 pub mod canonical;
 pub mod diff;
+pub mod html;
 
 pub use canonical::{CanonicalSheet, canonical_workbook};
 pub use diff::{WorkbookDiff, diff_workbooks};
+pub use html::render_html;
 
 use sier_ooxml::{Package, Result};
 
