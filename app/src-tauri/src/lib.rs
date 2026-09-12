@@ -1,11 +1,18 @@
 //! デスクトップアプリ本体。画面からの呼び出しを [`sier_app`] につなぐだけにしてある。
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Emitter, State};
 
 use sier_app::{
-    CellEdit, ConflictCopy, History, MergePlan, Opened, Resolution, RevisionInfo, RevisionView,
-    SaveResult, Saved,
+    CellEdit, Change, ConflictCopy, History, MergePlan, Opened, Resolution, RevisionInfo,
+    RevisionView, SaveResult, Saved, Watch,
 };
+
+/// 今見張っているフォルダ（1 つだけ）。新しく開いたら差し替える。
+#[derive(Default)]
+struct Watching(Mutex<Option<Watch>>);
 
 /// 画面には文字列でエラーを返す（そのまま表示できるように）。
 type Answer<T> = Result<T, String>;
@@ -91,6 +98,24 @@ fn merge_commit(
     ))
 }
 
+/// 開いているファイルのフォルダを見張り、変化があれば画面に知らせる。
+#[tauri::command]
+fn watch_file(app: AppHandle, watching: State<Watching>, path: PathBuf) -> Answer<()> {
+    let handle = app.clone();
+    let watch = fail(sier_app::watch(&path, move |change: Change| {
+        // 画面側は `sync-change` を受け取って、再読み込みや取り込みを促す
+        let _ = handle.emit("sync-change", change);
+    }))?;
+    *watching.0.lock().expect("見張りの状態") = Some(watch);
+    Ok(())
+}
+
+/// 見張りをやめる。
+#[tauri::command]
+fn unwatch(watching: State<Watching>) {
+    *watching.0.lock().expect("見張りの状態") = None;
+}
+
 /// `.sier` を新しく作るときの既定のファイル名（同じ名前の xlsx から作る想定）。
 #[tauri::command]
 fn sier_path_for(xlsx: PathBuf) -> String {
@@ -105,6 +130,7 @@ fn sier_file_name(xlsx: &Path) -> PathBuf {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(Watching::default())
         .invoke_handler(tauri::generate_handler![
             open_book,
             open_revision,
@@ -116,6 +142,8 @@ pub fn run() {
             conflict_copies,
             merge_preview,
             merge_commit,
+            watch_file,
+            unwatch,
             sier_path_for
         ])
         .run(tauri::generate_context!())

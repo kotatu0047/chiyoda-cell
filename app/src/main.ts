@@ -12,7 +12,7 @@ import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
-import { createSource, type CellEdit, type ConflictCopy, type Opened, type Source } from './source'
+import { createSource, type CellEdit, type ConflictCopy, type Opened, type Source, type SyncChange } from './source'
 import type { ViewData } from './view'
 import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -37,11 +37,15 @@ interface State {
   edits: Map<string, CellEdit>
   /** 同じフォルダで見つかった競合コピー */
   conflicts: ConflictCopy[]
+  /** 外からファイルが書き換えられた（同期で新しい内容が来た） */
+  staleOnDisk: boolean
 }
 
 let state: State
 /** 履歴パネルを描き直す（表示の切り替えを取り消したときなどに使う） */
 let renderHistoryPanel: () => void = () => {}
+/** 自分が保存した時刻。直後に届く「外で変わった」通知を無視するために使う */
+let lastSaveAt = 0
 
 async function main() {
   const source = await createSource(new URLSearchParams(location.search))
@@ -57,6 +61,7 @@ async function main() {
     univer: null,
     edits: new Map(),
     conflicts: [],
+    staleOnDisk: false,
   }
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 's') {
@@ -67,6 +72,7 @@ async function main() {
   renderToolbar()
   await render()
   await findConflicts()
+  await watchFolder()
 
   // 確認用: ?merge=0 で、1 つ目の競合コピーの取り込み画面をすぐ開く
   const merge = new URLSearchParams(location.search).get('merge')
@@ -80,6 +86,32 @@ async function findConflicts() {
   if (!state.source.conflicts || !state.history) return
   state.conflicts = await state.source.conflicts(state.path)
   renderToolbar()
+}
+
+/// 同期フォルダを見張る。外からの書き換えや競合コピーに気づけるようにする。
+async function watchFolder() {
+  if (!state.source.watch || !state.path) return
+  await state.source.watch(state.path, (change: SyncChange) => {
+    void handleSyncChange(change).catch(showError)
+  })
+}
+
+async function handleSyncChange(change: SyncChange) {
+  switch (change.kind) {
+    case 'conflictAppeared':
+      await findConflicts()
+      note(`競合コピーが現れました（${change.copy.label}）。取り込めます`)
+      break
+    case 'fileChanged':
+      // 自分が保存した直後にも届くので、それは無視する
+      if (Date.now() - lastSaveAt < 3000) return
+      state.staleOnDisk = true
+      renderToolbar()
+      break
+    case 'fileRemoved':
+      note('開いているファイルが見当たりません（移動・削除された可能性があります）')
+      break
+  }
 }
 
 function renderToolbar() {
@@ -116,6 +148,14 @@ function renderToolbar() {
       }),
     )
   }
+  if (state.staleOnDisk) {
+    toolbar.append(
+      button('外の変更を読み込む', async () => {
+        const opened = await state.source.openPath?.(state.path)
+        if (opened) await show(opened)
+      }),
+    )
+  }
   for (const conflict of state.conflicts) {
     toolbar.append(
       button(`競合コピーを取り込む（${conflict.label}）`, () => reviewMerge(conflict)),
@@ -137,6 +177,7 @@ async function reviewMerge(conflict: ConflictCopy) {
         note('取り込みはデスクトップアプリでのみできます（ブラウザでは表示の確認だけ）')
         return
       }
+      lastSaveAt = Date.now()
       const revision = await state.source.mergeCommit(
         state.path,
         conflict.path,
@@ -167,6 +208,8 @@ async function saveEdits() {
   const result = await state.source.saveEdits(state.path, [...state.edits.values()], message)
   state.edits.clear()
 
+  lastSaveAt = Date.now()
+  state.staleOnDisk = false
   if (result.kind === 'sier' && result.revision) {
     const history = await state.source.history?.(state.path)
     if (history) state.history = history
@@ -191,6 +234,7 @@ function button(label: string, onClick: () => Promise<void>): HTMLButtonElement 
 async function show(opened: Opened) {
   closeDialog(overlay)
   state.conflicts = []
+  state.staleOnDisk = false
   state.path = opened.path
   state.history = opened.history ?? null
   state.revision = opened.revision ?? null
@@ -199,6 +243,7 @@ async function show(opened: Opened) {
   renderToolbar()
   await render()
   await findConflicts()
+  await watchFolder()
 }
 
 async function select(revision: number) {

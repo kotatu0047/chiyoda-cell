@@ -11,7 +11,7 @@ mod model;
 pub use error::{Error, Result};
 pub use model::{History, Opened, RevisionInfo, RevisionView, SaveResult, Saved};
 pub use sier_ooxml::edit::{CellEdit, EditValue};
-pub use sier_sync::{ConflictCopy, MergePlan, Resolution};
+pub use sier_sync::{Change, ConflictCopy, MergePlan, Resolution, Watch};
 
 use std::path::Path;
 
@@ -158,6 +158,11 @@ pub fn merge_apply(
     let mut ours = Store::open(sier)?;
     let revision = sier_sync::merge::apply(&mut ours, plan, choices, message, &default_author())?;
     Ok(RevisionInfo::from_store(&revision, None))
+}
+
+/// 開いているファイルのフォルダを見張る。返ってきた持ち手を捨てると見張りを終える。
+pub fn watch(file: &Path, on_change: impl Fn(Change) + Send + 'static) -> Result<Watch> {
+    Ok(sier_sync::watch_file(file, on_change)?)
 }
 
 /// 競合コピーを取り込んで保存する。計画は中で立て直すので、画面からは選択だけを渡せばよい。

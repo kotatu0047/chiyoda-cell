@@ -54,6 +54,12 @@ export interface MergePlan {
   notes: string[]
 }
 
+/** 見張りが知らせてくること */
+export type SyncChange =
+  | { kind: 'fileChanged', path: string }
+  | { kind: 'fileRemoved', path: string }
+  | { kind: 'conflictAppeared', copy: ConflictCopy }
+
 export interface Source {
   /** デスクトップアプリとして動いているか（ファイルを開くボタンを出すか） */
   readonly isDesktop: boolean
@@ -63,6 +69,8 @@ export interface Source {
   revision(path: string, revision: number): Promise<RevisionView>
   /** ファイルを選んで開く（デスクトップのみ） */
   openDialog?(): Promise<Opened | null>
+  /** 場所を指定して開き直す（デスクトップのみ） */
+  openPath?(path: string): Promise<Opened>
   /** 今の版を xlsx として書き出す（デスクトップのみ） */
   exportDialog?(path: string, revision: number): Promise<string | null>
   /** 編集を保存する（デスクトップのみ） */
@@ -77,6 +85,8 @@ export interface Source {
   mergePreview?(path: string, theirs: string): Promise<MergePlan>
   /** 取り込んで保存する（デスクトップのみ） */
   mergeCommit?(path: string, theirs: string, choices: string[], message: string): Promise<{ id: number }>
+  /** 同期フォルダを見張る（デスクトップのみ） */
+  watch?(path: string, onChange: (change: SyncChange) => void): Promise<void>
 }
 
 const isTauri = '__TAURI_INTERNALS__' in window
@@ -88,7 +98,10 @@ export async function createSource(params: URLSearchParams): Promise<Source> {
 /** Tauri 版 */
 async function desktopSource(): Promise<Source> {
   const { invoke } = await import('@tauri-apps/api/core')
+  const { listen } = await import('@tauri-apps/api/event')
   const { open, save } = await import('@tauri-apps/plugin-dialog')
+
+  let stopListening: (() => void) | null = null
 
   const openPath = async (path: string) => invoke<Opened>('open_book', { path })
 
@@ -99,6 +112,7 @@ async function desktopSource(): Promise<Source> {
       return { kind: 'xlsx', path: '', view: { styles: [], sheets: [] } }
     },
     revision: (path, revision) => invoke<RevisionView>('open_revision', { path, revision }),
+    openPath,
     async openDialog() {
       const selected = await open({
         multiple: false,
@@ -116,6 +130,11 @@ async function desktopSource(): Promise<Source> {
     mergePreview: (path, theirs) => invoke<MergePlan>('merge_preview', { path, theirs }),
     mergeCommit: (path, theirs, choices, message) =>
       invoke<{ id: number }>('merge_commit', { path, theirs, choices, message }),
+    async watch(path, onChange) {
+      stopListening?.()
+      stopListening = await listen<SyncChange>('sync-change', event => onChange(event.payload))
+      await invoke('watch_file', { path })
+    },
     async exportDialog(path, revision) {
       const target = await save({
         title: '提出用の xlsx として書き出す（履歴なし）',
