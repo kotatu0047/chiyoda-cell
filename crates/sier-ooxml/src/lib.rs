@@ -15,6 +15,7 @@ mod package;
 pub mod references;
 pub mod rels;
 pub mod structure;
+pub mod style_write;
 pub mod styles;
 pub mod theme;
 pub mod workbook;

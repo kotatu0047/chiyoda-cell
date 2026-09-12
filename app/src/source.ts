@@ -3,7 +3,7 @@
 
 import type { History, WorkbookDiff } from './diff'
 import type { StructuralEdit } from './structural'
-import type { ViewData } from './view'
+import type { CellStyle, ViewData } from './view'
 
 export type { StructuralEdit }
 
@@ -38,6 +38,21 @@ export type CachedValue =
   | { type: 'text', value: string }
   | { type: 'number', value: number }
   | { type: 'bool', value: boolean }
+
+/** ひとまとまりの編集（行・列の増減 → セルの値 → 書式 の順に反映される） */
+export interface Changes {
+  structural: StructuralEdit[]
+  cells: CellEdit[]
+  styles: StyleEdit[]
+}
+
+/** 1 つのセルの書式を変える指示 */
+export interface StyleEdit {
+  sheet: string
+  row: number
+  col: number
+  style: CellStyle
+}
 
 export interface SaveResult {
   kind: 'sier' | 'xlsx'
@@ -90,7 +105,7 @@ export interface Source {
   /** 今の版を xlsx として書き出す（デスクトップのみ） */
   exportDialog?(path: string, revision: number): Promise<string | null>
   /** 編集を保存する（デスクトップのみ） */
-  saveEdits?(path: string, edits: CellEdit[], message: string): Promise<SaveResult>
+  saveEdits?(path: string, changes: Changes, message: string): Promise<SaveResult>
   /** xlsx の履歴を取り始める（デスクトップのみ） */
   startHistory?(xlsx: string): Promise<Opened>
   /** 履歴を読み直す（デスクトップのみ） */
@@ -145,7 +160,7 @@ async function desktopSource(): Promise<Source> {
       if (typeof selected !== 'string') return null
       return openPath(selected)
     },
-    saveEdits: (path, edits, message) => invoke<SaveResult>('save_edits', { path, edits, message }),
+    saveEdits: (path, changes, message) => invoke<SaveResult>('save_edits', { path, changes, message }),
     startHistory: xlsx => invoke<Opened>('start_history', { xlsx }),
     history: path => invoke<History>('history', { path }),
     conflicts: path => invoke<ConflictCopy[]>('conflict_copies', { path }),

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sier_app::{CellEdit, Changes, EditValue};
+use sier_app::{CellEdit, CellStyleInput, Changes, EditValue, StructuralEdit, StyleEdit};
 
 /// セルの書き換えだけをまとめる。
 fn cells(cells: Vec<CellEdit>) -> Changes {
@@ -133,4 +133,49 @@ fn editing_keeps_shapes_and_formats() {
         after.view.sheets[0].merges, before.view.sheets[0].merges,
         "結合が失われている"
     );
+}
+
+#[test]
+fn styles_and_rows_are_saved_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let sier = dir.path().join("設計書.sier");
+    sier_app::save(&sier, &sample("diff-before.xlsx"), "初版").unwrap();
+
+    // 3 行目に 1 行入れて、そこに値と書式を入れる
+    let changes = Changes {
+        structural: vec![StructuralEdit::insert_rows("画面一覧", 3, 1)],
+        cells: vec![edit("画面一覧", 3, 0, "SC-000")],
+        styles: vec![StyleEdit {
+            sheet: "画面一覧".to_owned(),
+            row: 3,
+            col: 0,
+            style: CellStyleInput {
+                bold: true,
+                fill: Some("#fff2cc".to_owned()),
+                ..Default::default()
+            },
+        }],
+    };
+    let result = sier_app::save_edits(&sier, &changes, "画面を 1 つ追加").unwrap();
+    assert!(result.created);
+
+    let opened = sier_app::open(&sier).unwrap();
+    assert_eq!(
+        text_at(&opened.view, "画面一覧", 3, 0).as_deref(),
+        Some("SC-000")
+    );
+    // 元の 3 行目は 1 つ下がる
+    assert_eq!(
+        text_at(&opened.view, "画面一覧", 4, 0).as_deref(),
+        Some("SC-001")
+    );
+    // 書式も付いている
+    let cell = opened.view.sheets[0]
+        .cells
+        .iter()
+        .find(|c| c.row == 3 && c.col == 0)
+        .unwrap();
+    let style = &opened.view.styles[cell.style as usize];
+    assert!(style.bold);
+    assert_eq!(style.fill.as_deref(), Some("#fff2cc"));
 }

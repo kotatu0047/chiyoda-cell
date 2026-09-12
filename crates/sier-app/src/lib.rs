@@ -15,6 +15,7 @@ pub use model::{Changes, History, Opened, RevisionInfo, RevisionView, SaveResult
 pub use share::{ShareResult, pull, push};
 pub use sier_ooxml::edit::{CachedValue, CellEdit, EditValue};
 pub use sier_ooxml::structure::StructuralEdit;
+pub use sier_ooxml::style_write::{BorderInput, BorderSideInput, CellStyleInput, StyleEdit};
 pub use sier_sync::{Change, ConflictCopy, MergePlan, Resolution, Watch};
 
 use std::path::Path;
@@ -23,6 +24,7 @@ use sier_diff::{WorkbookDiff, canonical_workbook, diff_workbooks};
 use sier_ooxml::Package;
 use sier_ooxml::edit::apply_edits;
 use sier_ooxml::structure::apply_structural;
+use sier_ooxml::style_write::apply_style_edits;
 use sier_render::View;
 use sier_store::{Store, default_author};
 
@@ -125,7 +127,8 @@ pub fn save_edits(path: &Path, changes: &Changes, message: &str) -> Result<SaveR
 fn apply_changes(package: &mut Package, changes: &Changes) -> Result<usize> {
     apply_structural(package, &changes.structural)?;
     let cells = apply_edits(package, &changes.cells)?;
-    Ok(cells + changes.structural.len())
+    let styles = apply_style_edits(package, &changes.styles)?;
+    Ok(cells + styles + changes.structural.len())
 }
 
 /// xlsx の履歴を取り始める。同じ場所に `.sier` を作り、今の内容を最初の版として保存する。

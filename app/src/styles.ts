@@ -110,6 +110,82 @@ function horizontalAlign(align: string | undefined): HorizontalAlign | undefined
   }
 }
 
+/**
+ * Univer の書式データを、保存できる形（Excel の考え方のまま）に戻す。
+ * `toStyleData` の逆向き。
+ */
+export function fromStyleData(data: IStyleData | null | undefined): CellStyle {
+  const style: CellStyle = {}
+  if (!data) return style
+
+  if (data.ff) style.fontName = data.ff
+  if (data.fs) style.fontSize = data.fs
+  if (data.bl === BooleanNumber.TRUE) style.bold = true
+  if (data.it === BooleanNumber.TRUE) style.italic = true
+  if (data.st?.s === BooleanNumber.TRUE) style.strike = true
+  if (data.ul?.s === BooleanNumber.TRUE) {
+    style.underline = data.ul.t === TextDecoration.DOUBLE ? 'double' : 'single'
+  }
+  if (data.va === BaselineOffset.SUPERSCRIPT) style.vertAlign = 'superscript'
+  if (data.va === BaselineOffset.SUBSCRIPT) style.vertAlign = 'subscript'
+  if (data.cl?.rgb) style.color = toHex(data.cl.rgb)
+  if (data.bg?.rgb) style.fill = toHex(data.bg.rgb)
+
+  const border: NonNullable<CellStyle['border']> = {}
+  if (data.bd?.t) border.top = fromSide(data.bd.t)
+  if (data.bd?.r) border.right = fromSide(data.bd.r)
+  if (data.bd?.b) border.bottom = fromSide(data.bd.b)
+  if (data.bd?.l) border.left = fromSide(data.bd.l)
+  if (data.bd?.tl_br) border.diagonalDown = fromSide(data.bd.tl_br)
+  if (data.bd?.bl_tr) border.diagonalUp = fromSide(data.bd.bl_tr)
+  if (Object.keys(border).length > 0) style.border = border
+
+  const horizontal = HORIZONTAL_NAMES[data.ht ?? HorizontalAlign.UNSPECIFIED]
+  if (horizontal) style.hAlign = horizontal
+  const vertical = VERTICAL_NAMES[data.vt ?? VerticalAlign.UNSPECIFIED]
+  if (vertical) style.vAlign = vertical
+  if (data.tb === WrapStrategy.WRAP) style.wrap = true
+  if (data.pd?.l) style.indent = Math.round(data.pd.l / 12)
+  if (data.tr) {
+    // Excel は 0〜90 が反時計回り、91〜180 が時計回り、255 が縦書き
+    style.rotation = data.tr.v === BooleanNumber.TRUE
+      ? 255
+      : data.tr.a >= 0 ? data.tr.a : 90 - data.tr.a
+  }
+  if (data.n?.pattern) style.numberFormat = data.n.pattern
+  return style
+}
+
+const HORIZONTAL_NAMES: Record<number, string | undefined> = {
+  [HorizontalAlign.LEFT]: 'left',
+  [HorizontalAlign.CENTER]: 'center',
+  [HorizontalAlign.RIGHT]: 'right',
+  [HorizontalAlign.JUSTIFIED]: 'justify',
+  [HorizontalAlign.DISTRIBUTED]: 'distributed',
+}
+
+const VERTICAL_NAMES: Record<number, string | undefined> = {
+  [VerticalAlign.TOP]: 'top',
+  [VerticalAlign.MIDDLE]: 'center',
+  [VerticalAlign.BOTTOM]: 'bottom',
+}
+
+function fromSide(side: IBorderStyleData): BorderSide {
+  const name = Object.entries(BORDER_STYLES).find(([, value]) => value === side.s)?.[0]
+  return { style: name ?? 'thin', color: toHex(side.cl?.rgb) }
+}
+
+/** `rgb(0,0,0)` のような書き方も `#000000` に直す */
+function toHex(color: string | null | undefined | void): string {
+  if (!color) return '#000000'
+  if (color.startsWith('#')) return color.length === 4
+    ? `#${color[1]}${color[1]}${color[2]}${color[2]}${color[3]}${color[3]}`
+    : color.slice(0, 7).toLowerCase()
+  const numbers = color.match(/\d+/g)
+  if (!numbers || numbers.length < 3) return '#000000'
+  return `#${numbers.slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('')}`
+}
+
 function verticalAlign(align: string | undefined): VerticalAlign {
   switch (align) {
     case 'top':

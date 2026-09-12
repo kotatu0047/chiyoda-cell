@@ -5,6 +5,7 @@ use sier_diff::WorkbookDiff;
 use sier_diff::diff::Summary;
 use sier_ooxml::edit::CellEdit;
 use sier_ooxml::structure::StructuralEdit;
+use sier_ooxml::style_write::StyleEdit;
 use sier_render::View;
 
 #[derive(Debug, Serialize)]
@@ -79,11 +80,13 @@ pub struct Changes {
     pub structural: Vec<StructuralEdit>,
     #[serde(default)]
     pub cells: Vec<CellEdit>,
+    #[serde(default)]
+    pub styles: Vec<StyleEdit>,
 }
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.structural.is_empty() && self.cells.is_empty()
+        self.structural.is_empty() && self.cells.is_empty() && self.styles.is_empty()
     }
 }
 

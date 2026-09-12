@@ -11,9 +11,11 @@ import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
-import { isUnsavable, labelFor } from './unsupported'
+import { isUnsavable, labelFor, touchedCells } from './unsupported'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
 import { createSource, type CachedValue, type CellEdit, type ConflictCopy, type Opened, type ShareResult, type Source, type SyncChange } from './source'
+import { shiftPendingEdits, toStructuralEdit, type StructuralEdit } from './structural'
+import { fromStyleData } from './styles'
 import type { ViewData } from './view'
 import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -36,6 +38,10 @@ interface State {
   univer: Univer | null
   /** まだ保存していない編集（キーは シート名,行,列） */
   edits: Map<string, CellEdit>
+  /** まだ保存していない行・列の増減（操作した順） */
+  structural: StructuralEdit[]
+  /** 書式を見直すセル（キーは シート名,行,列） */
+  styleDirty: Set<string>
   /** 同じフォルダで見つかった競合コピー */
   conflicts: ConflictCopy[]
   /** 外からファイルが書き換えられた（同期で新しい内容が来た） */
@@ -49,6 +55,8 @@ let state: State
 let renderHistoryPanel: () => void = () => {}
 /** 自分が保存した時刻。直後に届く「外で変わった」通知を無視するために使う */
 let lastSaveAt = 0
+/** 今表示している Univer への入り口（書式を読み直すときに使う） */
+let currentApi: FUniver | null = null
 
 async function main() {
   const source = await createSource(new URLSearchParams(location.search))
@@ -63,6 +71,8 @@ async function main() {
     diff: opened.diff ?? null,
     univer: null,
     edits: new Map(),
+    structural: [],
+    styleDirty: new Set(),
     conflicts: [],
     staleOnDisk: false,
     unsavable: new Set(),
@@ -130,7 +140,7 @@ function renderToolbar() {
   }
   if (state.source.isDesktop && state.path) {
     const save = button('保存（Ctrl+S）', saveEdits)
-    save.disabled = state.edits.size === 0
+    save.disabled = !hasChanges()
     toolbar.append(save)
   }
   if (state.source.isDesktop && state.path && !state.history) {
@@ -171,12 +181,16 @@ function renderToolbar() {
       button(`競合コピーを取り込む（${conflict.label}）`, () => reviewMerge(conflict)),
     )
   }
-  if (state.edits.size > 0) {
-    toolbar.append(label(`未保存の変更 ${state.edits.size} セル`))
+  const pending = []
+  if (state.edits.size > 0) pending.push(`${state.edits.size} セル`)
+  if (state.styleDirty.size > 0) pending.push(`書式 ${state.styleDirty.size} セル`)
+  if (state.structural.length > 0) pending.push(`行・列の増減 ${state.structural.length} 件`)
+  if (pending.length > 0) {
+    toolbar.append(label(`未保存の変更 ${pending.join('、')}`))
   }
   if (state.unsavable.size > 0) {
     toolbar.append(
-      label(`保存できない編集: ${[...state.unsavable].join('、')}（今はセルの値だけ保存できます）`),
+      label(`保存できない編集: ${[...state.unsavable].join('、')}（保存されるのは値・数式・書式・行列の増減です）`),
     )
   }
   // 出すものが何も無ければ、場所を取らないように隠す
@@ -268,16 +282,27 @@ function label(text: string): HTMLElement {
   return node
 }
 
+function hasChanges(): boolean {
+  return state.edits.size > 0 || state.structural.length > 0 || state.styleDirty.size > 0
+}
+
 /// 画面での編集を保存する。保存後は、保存された状態を読み直して表示する。
 async function saveEdits() {
-  if (!state.source.saveEdits || state.edits.size === 0) return
+  if (!state.source.saveEdits || !hasChanges()) return
   if (state.unsavable.size > 0) {
     const kinds = [...state.unsavable].join('、')
-    if (!confirm(`${kinds} は、まだファイルに保存できません。セルの値だけを保存しますか？`)) return
+    if (!confirm(`${kinds} は、まだファイルに保存できません。ほかの変更だけを保存しますか？`)) return
   }
   const message = state.history ? prompt('この保存のメモ（任意）', '') ?? '' : ''
-  const result = await state.source.saveEdits(state.path, [...state.edits.values()], message)
+  const changes = {
+    structural: state.structural,
+    cells: [...state.edits.values()],
+    styles: styleEdits(),
+  }
+  const result = await state.source.saveEdits(state.path, changes, message)
   state.edits.clear()
+  state.structural = []
+  state.styleDirty.clear()
 
   lastSaveAt = Date.now()
   state.staleOnDisk = false
@@ -355,9 +380,12 @@ async function render() {
 
   const diff = state.highlight ? state.diff : null
   state.edits.clear()
+  state.structural = []
+  state.styleDirty.clear()
   state.unsavable.clear()
   univer.createUnit(UniverInstanceType.UNIVER_SHEET, toWorkbookData(state.view, diff))
   const univerAPI = FUniver.newAPI(univer)
+  currentApi = univerAPI
   const workbook = univerAPI.getActiveWorkbook()!
 
   let images = 0
@@ -413,8 +441,32 @@ async function render() {
 
 /// セルの編集を拾って覚えておく（保存するまでファイルには書かない）。
 function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveWorkbook']>) {
-  // 保存できない編集（行の挿入・書式の変更など）に気づけるようにする
+  const sheetName = (subUnitId: string) =>
+    state.view.sheets[Number(subUnitId.replace('sheet-', ''))]?.name
+
   univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
+    // 行・列の増減
+    const structural = toStructuralEdit(event.id, event.params, sheetName)
+    if (structural) {
+      state.structural.push(structural)
+      // 先に書き換えたセルの位置も、増減に合わせてずらす
+      shiftPendingEdits(state.edits, structural)
+      renderToolbar()
+      return
+    }
+
+    // 書式（値と同じ仕組みで届くので、触られたセルを覚えておく）
+    const touched = touchedCells(event.id, event.params)
+    if (touched) {
+      const sheet = sheetName(touched.subUnitId)
+      if (sheet) {
+        for (const [row, col] of touched.cells) state.styleDirty.add(`${sheet},${row},${col}`)
+        renderToolbar()
+      }
+      return
+    }
+
+    // それ以外で、ファイルに残せないもの
     if (isUnsavable(event.id)) {
       state.unsavable.add(labelFor(event.id))
       renderToolbar()
@@ -439,6 +491,40 @@ function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveW
     }
     renderToolbar()
   })
+}
+
+/// 書式が変わったセルを集める。もとの書式と同じものは送らない。
+function styleEdits() {
+  const workbook = currentApi?.getActiveWorkbook()
+  if (!workbook) return []
+
+  const edits = []
+  for (const key of state.styleDirty) {
+    const [sheetName, row, col] = splitKey(key)
+    const sheetIndex = state.view.sheets.findIndex(s => s.name === sheetName)
+    if (sheetIndex < 0) continue
+    const worksheet = workbook.getSheetByName(sheetName)
+    if (!worksheet) continue
+
+    const current = fromStyleData(worksheet.getRange(row, col).getCellStyleData())
+    if (JSON.stringify(current) === JSON.stringify(originalStyle(sheetIndex, row, col))) continue
+    edits.push({ sheet: sheetName, row, col, style: current })
+  }
+  return edits
+}
+
+/// 開いたときの、そのセルの書式。
+function originalStyle(sheetIndex: number, row: number, col: number) {
+  const sheet = state.view.sheets[sheetIndex]
+  const cell = sheet?.cells.find(c => c.row === row && c.col === col)
+  return state.view.styles[cell?.style ?? 0] ?? {}
+}
+
+/// `シート名,行,列` を分ける（シート名にカンマが入っていてもよいように後ろから読む）。
+function splitKey(key: string): [string, number, number] {
+  const at = key.lastIndexOf(',')
+  const before = key.lastIndexOf(',', at - 1)
+  return [key.slice(0, before), Number(key.slice(before + 1, at)), Number(key.slice(at + 1))]
 }
 
 function editValue(value: unknown, formula?: string): CellEdit['value'] {
