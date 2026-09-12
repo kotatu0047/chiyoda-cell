@@ -232,6 +232,34 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// その版の中身を表す指紋。別のファイルの版と「同じ内容か」を比べるのに使う。
+    pub fn fingerprint(&self, revision: i64) -> Result<String> {
+        let mut statement = self.connection.prepare(
+            "SELECT name, blob_hash FROM revision_parts WHERE revision_id = ?1 ORDER BY ordinal",
+        )?;
+        let mut hasher = Sha256::new();
+        let rows = statement.query_map([revision], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut found = false;
+        for row in rows {
+            let (name, hash) = row?;
+            hasher.update(name.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(hash.as_bytes());
+            hasher.update(b"\n");
+            found = true;
+        }
+        if !found {
+            return Err(Error::RevisionNotFound(revision));
+        }
+        Ok(hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    }
+
     /// 貯めているパーツの数（同じ内容は 1 つに共有される）。
     pub fn blob_count(&self) -> Result<i64> {
         Ok(self

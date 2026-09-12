@@ -64,6 +64,35 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// セルの値を書き換える（.sier なら新しい版、xlsx ならそのファイルを書き換える）
+    Edit {
+        /// `作業.sier` か `book.xlsx`
+        file: PathBuf,
+        /// シート名
+        sheet: String,
+        /// セル（`B4` のような指定）
+        cell: String,
+        /// 入れる値。数値に見えるものは数値として入る。空文字ならセルを空にする
+        value: String,
+        #[arg(short, long, default_value = "")]
+        message: String,
+    },
+    /// 競合コピーを取り込む（同時に編集されたものを突き合わせる）
+    Merge {
+        /// 自分の `.sier`
+        sier: PathBuf,
+        /// 相手のファイル。省略すると、同じフォルダの競合コピーを探す
+        #[arg(long)]
+        theirs: Option<PathBuf>,
+        /// 衝突したセルをすべて相手の内容にする
+        #[arg(long)]
+        take_theirs: bool,
+        /// 衝突したセルをすべて自分の内容のままにする
+        #[arg(long)]
+        take_ours: bool,
+        #[arg(short, long, default_value = "")]
+        message: String,
+    },
     /// 画面（app）用のデータ一式を書き出す
     App {
         sier: PathBuf,
@@ -97,6 +126,20 @@ fn run(cli: Cli) -> Result<(), Failure> {
             revision,
         } => export(&sier, &xlsx, revision),
         Command::Diff { before, after, out } => diff(&before, &after, &out),
+        Command::Edit {
+            file,
+            sheet,
+            cell,
+            value,
+            message,
+        } => edit(&file, &sheet, &cell, &value, &message),
+        Command::Merge {
+            sier,
+            theirs,
+            take_theirs,
+            take_ours,
+            message,
+        } => merge(&sier, theirs.as_deref(), take_theirs, take_ours, &message),
         Command::App { sier, out } => app::write_app_data(&sier, &out),
     }
 }
@@ -197,6 +240,104 @@ fn diff(before: &str, after: &str, out: &Path) -> Result<(), Failure> {
         s.changed_cells,
         with_extension(out, "html").display()
     );
+    Ok(())
+}
+
+fn edit(file: &Path, sheet: &str, cell: &str, value: &str, message: &str) -> Result<(), Failure> {
+    let (row, col) = sier_ooxml::worksheet::parse_cell_ref(cell)
+        .ok_or_else(|| format!("セルの指定として読めません: {cell}"))?;
+    let value = if value.is_empty() {
+        sier_app::EditValue::Empty
+    } else if let Ok(number) = value.parse::<f64>() {
+        sier_app::EditValue::Number(number)
+    } else {
+        sier_app::EditValue::Text(value.to_owned())
+    };
+    let edit = sier_app::CellEdit {
+        sheet: sheet.to_owned(),
+        row,
+        col,
+        value,
+    };
+
+    let result = sier_app::save_edits(file, &[edit], message)?;
+    match result.revision {
+        Some(revision) => println!(
+            "{sheet}!{cell} を書き換え、リビジョン {} として保存しました",
+            revision.id
+        ),
+        None => println!("{sheet}!{cell} を書き換え、{} に保存しました", result.path),
+    }
+    Ok(())
+}
+
+fn merge(
+    sier: &Path,
+    theirs: Option<&Path>,
+    take_theirs: bool,
+    take_ours: bool,
+    message: &str,
+) -> Result<(), Failure> {
+    let theirs = match theirs {
+        Some(path) => path.to_path_buf(),
+        None => {
+            let copies = sier_app::conflicts(sier)?;
+            let copy = copies.first().ok_or("競合コピーが見つかりません")?;
+            println!(
+                "競合コピーを見つけました: {}（{}）",
+                copy.path.display(),
+                copy.label
+            );
+            copy.path.clone()
+        }
+    };
+
+    let plan = sier_app::merge_plan(sier, &theirs)?;
+    for note in &plan.notes {
+        println!("注意: {note}");
+    }
+    println!(
+        "そのまま取り込めるセル {} 個、衝突 {} 個",
+        plan.automatic.len(),
+        plan.conflicts.len()
+    );
+
+    if !plan.conflicts.is_empty() {
+        for conflict in &plan.conflicts {
+            println!(
+                "  衝突 {}!{}{}: 自分「{}」／相手「{}」",
+                conflict.sheet,
+                sier_ooxml::worksheet::cell_ref(conflict.row, conflict.col),
+                if conflict.base.is_some() {
+                    ""
+                } else {
+                    "（新規）"
+                },
+                conflict.ours.as_deref().unwrap_or("（空）"),
+                conflict.theirs.as_deref().unwrap_or("（空）"),
+            );
+        }
+        if !take_theirs && !take_ours {
+            return Err(
+                "衝突があります。--take-theirs か --take-ours を付けるか、画面で選んでください"
+                    .into(),
+            );
+        }
+    }
+
+    let choice = if take_theirs {
+        sier_app::Resolution::Theirs
+    } else {
+        sier_app::Resolution::Ours
+    };
+    let choices = vec![choice; plan.conflicts.len()];
+    let message = if message.is_empty() {
+        format!("{} を取り込み", theirs.display())
+    } else {
+        message.to_owned()
+    };
+    let revision = sier_app::merge_apply(sier, &plan, &choices, &message)?;
+    println!("リビジョン {} として保存しました", revision.id);
     Ok(())
 }
 

@@ -11,6 +11,7 @@ sier-ooxml.workspace = true
 sier-render = { path = "../sier-render" }
 sier-diff = { path = "../sier-diff" }
 sier-store = { path = "../sier-store" }
+sier-sync = { path = "../sier-sync" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

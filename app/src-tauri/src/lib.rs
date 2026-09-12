@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use sier_app::{CellEdit, History, Opened, RevisionView, SaveResult, Saved};
+use sier_app::{
+    CellEdit, ConflictCopy, History, MergePlan, Opened, Resolution, RevisionInfo, RevisionView,
+    SaveResult, Saved,
+};
 
 /// 画面には文字列でエラーを返す（そのまま表示できるように）。
 type Answer<T> = Result<T, String>;
@@ -53,6 +56,41 @@ fn start_history(xlsx: PathBuf) -> Answer<Opened> {
     fail(sier_app::open(&sier))
 }
 
+/// 同じフォルダにある競合コピーを探す。
+#[tauri::command]
+fn conflict_copies(path: PathBuf) -> Answer<Vec<ConflictCopy>> {
+    fail(sier_app::conflicts(&path))
+}
+
+/// 競合コピーを取り込んだらどうなるかを調べる（まだ保存しない）。
+#[tauri::command]
+fn merge_preview(path: PathBuf, theirs: PathBuf) -> Answer<MergePlan> {
+    fail(sier_app::merge_plan(&path, &theirs))
+}
+
+/// 競合コピーを取り込んで保存する。`choices` は衝突と同じ並びで `ours` か `theirs`。
+#[tauri::command]
+fn merge_commit(
+    path: PathBuf,
+    theirs: PathBuf,
+    choices: Vec<String>,
+    message: String,
+) -> Answer<RevisionInfo> {
+    let choices: Vec<Resolution> = choices
+        .iter()
+        .map(|c| {
+            if c == "theirs" {
+                Resolution::Theirs
+            } else {
+                Resolution::Ours
+            }
+        })
+        .collect();
+    fail(sier_app::merge_conflict_copy(
+        &path, &theirs, &choices, &message,
+    ))
+}
+
 /// `.sier` を新しく作るときの既定のファイル名（同じ名前の xlsx から作る想定）。
 #[tauri::command]
 fn sier_path_for(xlsx: PathBuf) -> String {
@@ -75,6 +113,9 @@ pub fn run() {
             save_edits,
             start_history,
             export_xlsx,
+            conflict_copies,
+            merge_preview,
+            merge_commit,
             sier_path_for
         ])
         .run(tauri::generate_context!())

@@ -11,6 +11,7 @@ mod model;
 pub use error::{Error, Result};
 pub use model::{History, Opened, RevisionInfo, RevisionView, SaveResult, Saved};
 pub use sier_ooxml::edit::{CellEdit, EditValue};
+pub use sier_sync::{ConflictCopy, MergePlan, Resolution};
 
 use std::path::Path;
 
@@ -131,6 +132,45 @@ pub fn export(sier: &Path, revision: Option<i64>, output: &Path) -> Result<i64> 
     sier_store::write_atomic(output, &store.export_xlsx(revision)?)?;
     store.record_event(Some(revision), "export", &output.display().to_string())?;
     Ok(revision)
+}
+
+/// 同じフォルダにある競合コピーを探す（計画書 §7.1）。
+pub fn conflicts(sier: &Path) -> Result<Vec<ConflictCopy>> {
+    Ok(sier_sync::find_for(sier)?)
+}
+
+/// 競合コピーを取り込む計画を立てる（まだ保存はしない）。
+pub fn merge_plan(sier: &Path, theirs: &Path) -> Result<MergePlan> {
+    let ours = Store::open(sier)?;
+    let theirs = Store::open(theirs)?;
+    Ok(sier_sync::merge::plan(&ours, &theirs)?)
+}
+
+/// 計画にしたがって取り込み、新しい版として保存する。
+///
+/// `choices` は衝突と同じ並びで、どちらを採るかを渡す。
+pub fn merge_apply(
+    sier: &Path,
+    plan: &MergePlan,
+    choices: &[Resolution],
+    message: &str,
+) -> Result<RevisionInfo> {
+    let mut ours = Store::open(sier)?;
+    let revision = sier_sync::merge::apply(&mut ours, plan, choices, message, &default_author())?;
+    Ok(RevisionInfo::from_store(&revision, None))
+}
+
+/// 競合コピーを取り込んで保存する。計画は中で立て直すので、画面からは選択だけを渡せばよい。
+///
+/// `choices` は衝突と同じ並び。
+pub fn merge_conflict_copy(
+    sier: &Path,
+    theirs: &Path,
+    choices: &[Resolution],
+    message: &str,
+) -> Result<RevisionInfo> {
+    let plan = merge_plan(sier, theirs)?;
+    merge_apply(sier, &plan, choices, message)
 }
 
 /// 2 つのブック（xlsx でも版でもよい）を比べる。

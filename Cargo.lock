@@ -3151,6 +3151,7 @@ dependencies = [
  "sier-ooxml",
  "sier-render",
  "sier-store",
+ "sier-sync",
  "tempfile",
  "thiserror 2.0.20",
 ]
@@ -3209,6 +3210,18 @@ dependencies = [
  "sha2 0.11.0",
  "sier-diff",
  "sier-ooxml",
+ "tempfile",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "sier-sync"
+version = "0.1.0"
+dependencies = [
+ "rust_xlsxwriter",
+ "serde",
+ "sier-ooxml",
+ "sier-store",
  "tempfile",
  "thiserror 2.0.20",
 ]

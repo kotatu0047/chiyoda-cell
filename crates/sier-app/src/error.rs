@@ -11,6 +11,9 @@ pub enum Error {
     #[error("{0}")]
     Store(#[from] sier_store::Error),
 
+    #[error("{0}")]
+    Sync(#[from] sier_sync::Error),
+
     #[error("JSON エラー: {0}")]
     Json(#[from] serde_json::Error),
 

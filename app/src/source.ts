@@ -38,6 +38,22 @@ export interface SaveResult {
   revision?: { id: number }
 }
 
+export interface ConflictCopy {
+  path: string
+  original: string
+  label: string
+  explicit: boolean
+}
+
+export interface MergePlan {
+  base: number | null
+  ours: number
+  theirs: number
+  automatic: { sheet: string, row: number, col: number, value?: string }[]
+  conflicts: { sheet: string, row: number, col: number, base?: string, ours?: string, theirs?: string }[]
+  notes: string[]
+}
+
 export interface Source {
   /** デスクトップアプリとして動いているか（ファイルを開くボタンを出すか） */
   readonly isDesktop: boolean
@@ -55,6 +71,12 @@ export interface Source {
   startHistory?(xlsx: string): Promise<Opened>
   /** 履歴を読み直す（デスクトップのみ） */
   history?(path: string): Promise<History>
+  /** 同じフォルダの競合コピーを探す（デスクトップのみ） */
+  conflicts?(path: string): Promise<ConflictCopy[]>
+  /** 取り込んだらどうなるかを調べる（デスクトップのみ） */
+  mergePreview?(path: string, theirs: string): Promise<MergePlan>
+  /** 取り込んで保存する（デスクトップのみ） */
+  mergeCommit?(path: string, theirs: string, choices: string[], message: string): Promise<{ id: number }>
 }
 
 const isTauri = '__TAURI_INTERNALS__' in window
@@ -90,6 +112,10 @@ async function desktopSource(): Promise<Source> {
     saveEdits: (path, edits, message) => invoke<SaveResult>('save_edits', { path, edits, message }),
     startHistory: xlsx => invoke<Opened>('start_history', { xlsx }),
     history: path => invoke<History>('history', { path }),
+    conflicts: path => invoke<ConflictCopy[]>('conflict_copies', { path }),
+    mergePreview: (path, theirs) => invoke<MergePlan>('merge_preview', { path, theirs }),
+    mergeCommit: (path, theirs, choices, message) =>
+      invoke<{ id: number }>('merge_commit', { path, theirs, choices, message }),
     async exportDialog(path, revision) {
       const target = await save({
         title: '提出用の xlsx として書き出す（履歴なし）',
@@ -122,6 +148,15 @@ function fileSource(params: URLSearchParams): Source {
         revision: head.id,
         ...(await this.revision(history.file, head.id)),
       }
+    },
+    // ブラウザでは取り込みまではできない。表示の確認だけ
+    async conflicts() {
+      return load<ConflictCopy[]>('conflicts.json').catch(() => [])
+    },
+    async mergePreview(_path, theirs) {
+      const copies = await this.conflicts!(_path)
+      const index = Math.max(0, copies.findIndex(c => c.path === theirs))
+      return load<MergePlan>(`merge-${index}.json`)
     },
     async revision(_path, revision) {
       const view = await load<ViewData>(`view-${revision}.json`)

@@ -11,7 +11,8 @@ import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
-import { createSource, type CellEdit, type Opened, type Source } from './source'
+import { close as closeDialog, showMergeDialog, type Choice } from './merge'
+import { createSource, type CellEdit, type ConflictCopy, type Opened, type Source } from './source'
 import type { ViewData } from './view'
 import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -21,6 +22,7 @@ const status = document.getElementById('status')!
 const toolbar = document.getElementById('toolbar')!
 const panel = document.getElementById('panel')!
 const container = document.getElementById('app')!
+const overlay = document.getElementById('overlay')!
 
 interface State {
   source: Source
@@ -33,6 +35,8 @@ interface State {
   univer: Univer | null
   /** まだ保存していない編集（キーは シート名,行,列） */
   edits: Map<string, CellEdit>
+  /** 同じフォルダで見つかった競合コピー */
+  conflicts: ConflictCopy[]
 }
 
 let state: State
@@ -52,6 +56,7 @@ async function main() {
     diff: opened.diff ?? null,
     univer: null,
     edits: new Map(),
+    conflicts: [],
   }
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 's') {
@@ -61,26 +66,38 @@ async function main() {
   })
   renderToolbar()
   await render()
+  await findConflicts()
+
+  // 確認用: ?merge=0 で、1 つ目の競合コピーの取り込み画面をすぐ開く
+  const merge = new URLSearchParams(location.search).get('merge')
+  if (merge !== null && state.conflicts[Number(merge)]) {
+    await reviewMerge(state.conflicts[Number(merge)])
+  }
+}
+
+/// 同じフォルダにある競合コピーを探して、見つかれば知らせる。
+async function findConflicts() {
+  if (!state.source.conflicts || !state.history) return
+  state.conflicts = await state.source.conflicts(state.path)
+  renderToolbar()
 }
 
 function renderToolbar() {
   toolbar.replaceChildren()
-  if (!state.source.isDesktop) {
-    toolbar.hidden = true
-    return
+  if (state.source.isDesktop) {
+    toolbar.append(
+      button('ファイルを開く', async () => {
+        const opened = await state.source.openDialog?.()
+        if (opened) await show(opened)
+      }),
+    )
   }
-  toolbar.append(
-    button('ファイルを開く', async () => {
-      const opened = await state.source.openDialog?.()
-      if (opened) await show(opened)
-    }),
-  )
-  if (state.path) {
+  if (state.source.isDesktop && state.path) {
     const save = button('保存（Ctrl+S）', saveEdits)
     save.disabled = state.edits.size === 0
     toolbar.append(save)
   }
-  if (state.path && !state.history) {
+  if (state.source.isDesktop && state.path && !state.history) {
     toolbar.append(
       button('履歴を取り始める', async () => {
         const opened = await state.source.startHistory?.(state.path)
@@ -91,7 +108,7 @@ function renderToolbar() {
       }),
     )
   }
-  if (state.history && state.revision !== null) {
+  if (state.source.isDesktop && state.history && state.revision !== null) {
     toolbar.append(
       button('xlsx で書き出す', async () => {
         const target = await state.source.exportDialog?.(state.path, state.revision!)
@@ -99,9 +116,41 @@ function renderToolbar() {
       }),
     )
   }
+  for (const conflict of state.conflicts) {
+    toolbar.append(
+      button(`競合コピーを取り込む（${conflict.label}）`, () => reviewMerge(conflict)),
+    )
+  }
   if (state.edits.size > 0) {
     toolbar.append(label(`未保存の変更 ${state.edits.size} セル`))
   }
+  // 出すものが何も無ければ、場所を取らないように隠す
+  toolbar.hidden = toolbar.childElementCount === 0
+}
+
+/// 競合コピーを取り込む前に、何が起きるかを見せる。
+async function reviewMerge(conflict: ConflictCopy) {
+  const plan = await state.source.mergePreview!(state.path, conflict.path)
+  showMergeDialog(overlay, conflict.label, plan, {
+    onApply: async (choices: Choice[]) => {
+      if (!state.source.mergeCommit) {
+        note('取り込みはデスクトップアプリでのみできます（ブラウザでは表示の確認だけ）')
+        return
+      }
+      const revision = await state.source.mergeCommit(
+        state.path,
+        conflict.path,
+        choices,
+        `${conflict.label} を取り込み`,
+      )
+      const history = await state.source.history?.(state.path)
+      if (history) state.history = history
+      await select(revision.id)
+      await findConflicts()
+      note(`版 ${revision.id} として取り込みました`)
+    },
+    onCancel: () => {},
+  })
 }
 
 function label(text: string): HTMLElement {
@@ -140,6 +189,8 @@ function button(label: string, onClick: () => Promise<void>): HTMLButtonElement 
 }
 
 async function show(opened: Opened) {
+  closeDialog(overlay)
+  state.conflicts = []
   state.path = opened.path
   state.history = opened.history ?? null
   state.revision = opened.revision ?? null
@@ -147,6 +198,7 @@ async function show(opened: Opened) {
   state.diff = opened.diff ?? null
   renderToolbar()
   await render()
+  await findConflicts()
 }
 
 async function select(revision: number) {

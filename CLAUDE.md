@@ -31,7 +31,8 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
 | `crates/sier-render` | 図形の SVG 化と、表示用データ（JSON）の作成 |
 | `crates/sier-diff` | 正規化テキストへの投影と、版どうしの差分 |
 | `crates/sier-store` | `.sier`（履歴つき単一ファイル）の読み書き |
-| `crates/sier-app` | アプリの操作（開く・保存・履歴・差分）。コマンドと Tauri の共通土台 |
+| `crates/sier-sync` | 競合コピーの検知と三方マージ |
+| `crates/sier-app` | アプリの操作（開く・保存・履歴・差分・マージ）。コマンドと Tauri の共通土台 |
 | `crates/sier-cli` | コマンド `sier` |
 | `app/src-tauri` | デスクトップアプリ（Tauri）の殻 |
 | `app/` | Univer での表示（Vite + TypeScript） |
@@ -50,7 +51,8 @@ cargo run -p sier-cli -- app 作業.sier --out app/data
 cd app && npm run dev            # http://localhost:5173/
 ```
 
-コマンドは `sier`（`crates/sier-cli`）に集約している。`view` / `save` / `log` / `export` / `diff` / `app`。
+コマンドは `sier`（`crates/sier-cli`）に集約している。
+`view` / `save` / `edit` / `log` / `export` / `diff` / `merge` / `app`。
 
 デスクトップアプリ（Tauri）として動かす場合:
 

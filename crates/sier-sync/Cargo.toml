@@ -1,0 +1,17 @@
+[package]
+name = "sier-sync"
+version = "0.1.0"
+description = "同期フォルダでの競合コピーの検知と、版どうしの自動マージ"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sier-ooxml.workspace = true
+sier-store = { path = "../sier-store" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+rust_xlsxwriter.workspace = true

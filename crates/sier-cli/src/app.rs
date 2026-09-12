@@ -31,6 +31,17 @@ pub fn write_app_data(sier: &Path, out: &Path) -> Result<(), Failure> {
         }
     }
 
+    // 競合コピーがあれば、その一覧と取り込みの計画も出す（ブラウザでの確認用）
+    let copies = sier_app::conflicts(sier)?;
+    std::fs::write(out.join("conflicts.json"), serde_json::to_string(&copies)?)?;
+    for (index, copy) in copies.iter().enumerate() {
+        let plan = sier_app::merge_plan(sier, &copy.path)?;
+        std::fs::write(
+            out.join(format!("merge-{index}.json")),
+            serde_json::to_string(&plan)?,
+        )?;
+    }
+
     std::fs::write(out.join("revisions.json"), serde_json::to_string(&history)?)?;
     println!(
         "{} 版ぶんの画面用データを {} に書き出しました",
