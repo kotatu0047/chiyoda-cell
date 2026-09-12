@@ -11,6 +11,7 @@ import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
 import { renderHistory } from './history'
+import { isUnsavable, labelFor } from './unsupported'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
 import { createSource, type CachedValue, type CellEdit, type ConflictCopy, type Opened, type ShareResult, type Source, type SyncChange } from './source'
 import type { ViewData } from './view'
@@ -39,6 +40,8 @@ interface State {
   conflicts: ConflictCopy[]
   /** 外からファイルが書き換えられた（同期で新しい内容が来た） */
   staleOnDisk: boolean
+  /** まだ保存できない編集（行の挿入や書式の変更）の名前 */
+  unsavable: Set<string>
 }
 
 let state: State
@@ -62,6 +65,7 @@ async function main() {
     edits: new Map(),
     conflicts: [],
     staleOnDisk: false,
+    unsavable: new Set(),
   }
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 's') {
@@ -170,6 +174,11 @@ function renderToolbar() {
   if (state.edits.size > 0) {
     toolbar.append(label(`未保存の変更 ${state.edits.size} セル`))
   }
+  if (state.unsavable.size > 0) {
+    toolbar.append(
+      label(`保存できない編集: ${[...state.unsavable].join('、')}（今はセルの値だけ保存できます）`),
+    )
+  }
   // 出すものが何も無ければ、場所を取らないように隠す
   toolbar.hidden = toolbar.childElementCount === 0
 }
@@ -262,6 +271,10 @@ function label(text: string): HTMLElement {
 /// 画面での編集を保存する。保存後は、保存された状態を読み直して表示する。
 async function saveEdits() {
   if (!state.source.saveEdits || state.edits.size === 0) return
+  if (state.unsavable.size > 0) {
+    const kinds = [...state.unsavable].join('、')
+    if (!confirm(`${kinds} は、まだファイルに保存できません。セルの値だけを保存しますか？`)) return
+  }
   const message = state.history ? prompt('この保存のメモ（任意）', '') ?? '' : ''
   const result = await state.source.saveEdits(state.path, [...state.edits.values()], message)
   state.edits.clear()
@@ -342,6 +355,7 @@ async function render() {
 
   const diff = state.highlight ? state.diff : null
   state.edits.clear()
+  state.unsavable.clear()
   univer.createUnit(UniverInstanceType.UNIVER_SHEET, toWorkbookData(state.view, diff))
   const univerAPI = FUniver.newAPI(univer)
   const workbook = univerAPI.getActiveWorkbook()!
@@ -399,6 +413,13 @@ async function render() {
 
 /// セルの編集を拾って覚えておく（保存するまでファイルには書かない）。
 function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveWorkbook']>) {
+  // 保存できない編集（行の挿入・書式の変更など）に気づけるようにする
+  univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
+    if (isUnsavable(event.id)) {
+      state.unsavable.add(labelFor(event.id))
+      renderToolbar()
+    }
+  })
   univerAPI.addEvent(univerAPI.Event.SheetValueChanged, (params) => {
     for (const range of params.effectedRanges) {
       const sheet = range.getSheetName()
