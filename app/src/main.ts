@@ -657,7 +657,7 @@ function showStatus(images: number, warnings: string[]) {
   const parts: string[] = []
   if (state.path) parts.push(state.path)
   if (state.revision !== null) parts.push(`版 ${state.revision}`)
-  parts.push(`シート ${state.view.sheets.length} 枚`, `図形・画像 ${images} 個（読み取り専用）`)
+  parts.push(`シート ${state.view.sheets.length} 枚`, `図形・画像 ${images} 個`)
   const summary = state.diff?.summary
   if (summary) {
     parts.push(
