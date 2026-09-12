@@ -6,15 +6,111 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Serialize;
+use sier_ooxml::styles::{BorderLine, CellXf, Stylesheet, Underline, VertAlign};
 use sier_ooxml::worksheet::Value;
-use sier_ooxml::{Drawing, Package, Result, Workbook, Worksheet};
+use sier_ooxml::{Drawing, Package, Result, Theme, Workbook, Worksheet};
 
 use crate::grid::SheetGrid;
 use crate::svg::{Context, Rendered, render_anchored};
 
 #[derive(Debug, Serialize)]
 pub struct View {
+    /// セルの書式の一覧。セル・行・列はこの添字で書式を指す（0 は標準の書式）
+    pub styles: Vec<CellStyle>,
     pub sheets: Vec<SheetView>,
+}
+
+/// 解決済みのセルの書式（色は `#rrggbb`）。表示エンジンに依存しない形にしておく。
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_name: Option<String>,
+    /// pt
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub bold: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub italic: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub strike: bool,
+    /// `single` / `double`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline: Option<&'static str>,
+    /// `superscript` / `subscript`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vert_align: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Borders::is_empty")]
+    pub border: Borders,
+    /// Excel の名前のまま（`center` `right` など）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h_align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v_align: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub wrap: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub indent: u32,
+    /// 0〜90 は反時計回り、91〜180 は時計回り（90 を引いた角度）、255 は縦書き
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rotation: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number_format: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Borders {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top: Option<BorderSide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<BorderSide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<BorderSide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<BorderSide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagonal_down: Option<BorderSide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagonal_up: Option<BorderSide>,
+}
+
+impl Borders {
+    fn is_empty(&self) -> bool {
+        [
+            &self.top,
+            &self.right,
+            &self.bottom,
+            &self.left,
+            &self.diagonal_down,
+            &self.diagonal_up,
+        ]
+        .iter()
+        .all(|b| b.is_none())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct BorderSide {
+    /// Excel の名前のまま（`thin` `medium` `double` など）
+    pub style: String,
+    pub color: String,
+}
+
+/// 列全体の書式を展開する上限（最終列まで指定されていても、ここまでで打ち切る）。
+const MAX_STYLED_COLUMN: u32 = 1023;
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Serialize)]
@@ -30,6 +126,9 @@ pub struct SheetView {
     pub default_row_height: f64,
     pub column_widths: BTreeMap<u32, f64>,
     pub row_heights: BTreeMap<u32, f64>,
+    /// 列全体・行全体の書式（`View::styles` の添字）
+    pub column_styles: BTreeMap<u32, u32>,
+    pub row_styles: BTreeMap<u32, u32>,
     pub cells: Vec<CellView>,
     /// [先頭行, 先頭列, 最終行, 最終列]（0 始まり、両端を含む）
     pub merges: Vec<[u32; 4]>,
@@ -42,7 +141,11 @@ pub struct SheetView {
 pub struct CellView {
     pub row: u32,
     pub col: u32,
-    pub value: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    /// 書式（`View::styles` の添字）。標準の書式なら省略
+    #[serde(skip_serializing_if = "is_zero")]
+    pub style: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,11 +199,12 @@ pub fn build_view(package: &Package) -> Result<View> {
             .map(|c| CellView {
                 row: c.row,
                 col: c.col,
-                value: match &c.value {
+                value: c.value.as_ref().map(|v| match v {
                     Value::Text(s) | Value::Error(s) => s.clone().into(),
                     Value::Number(n) => (*n).into(),
                     Value::Bool(b) => (*b).into(),
-                },
+                }),
+                style: c.style,
             })
             .collect();
 
@@ -129,6 +233,14 @@ pub fn build_view(package: &Package) -> Result<View> {
             default_row_height: grid.default_row_height,
             column_widths: grid.col_widths.clone(),
             row_heights: grid.row_heights.clone(),
+            column_styles: sheet
+                .columns
+                .iter()
+                // 「以降の全列」のような指定は、表示する範囲だけに絞る
+                .filter_map(|c| Some((c.first..=c.last.min(MAX_STYLED_COLUMN), c.style?)))
+                .flat_map(|(cols, s)| cols.map(move |c| (c, s)))
+                .collect(),
+            row_styles: sheet.row_styles.iter().copied().collect(),
             cells,
             merges: sheet
                 .merges
@@ -140,7 +252,72 @@ pub fn build_view(package: &Package) -> Result<View> {
         });
     }
 
-    Ok(View { sheets })
+    let styles = workbook
+        .styles
+        .cell_xfs
+        .iter()
+        .map(|xf| cell_style(xf, &workbook.styles, &workbook.theme))
+        .collect();
+    Ok(View { styles, sheets })
+}
+
+fn cell_style(xf: &CellXf, styles: &Stylesheet, theme: &Theme) -> CellStyle {
+    let hex = |c: &sier_ooxml::styles::CellColor| styles.resolve_color(c, theme).map(|c| c.hex());
+    let font = styles.fonts.get(xf.font_id).cloned().unwrap_or_default();
+    let side = |line: &Option<BorderLine>| {
+        line.as_ref().map(|l| BorderSide {
+            style: l.style.clone(),
+            color: l
+                .color
+                .as_ref()
+                .and_then(hex)
+                .unwrap_or_else(|| "#000000".into()),
+        })
+    };
+    let border = styles
+        .borders
+        .get(xf.border_id)
+        .cloned()
+        .unwrap_or_default();
+    let a = &xf.alignment;
+
+    CellStyle {
+        font_name: font.name,
+        font_size: font.size,
+        bold: font.bold,
+        italic: font.italic,
+        strike: font.strike,
+        underline: font.underline.map(|u| match u {
+            Underline::Single => "single",
+            Underline::Double => "double",
+        }),
+        vert_align: font.vert_align.map(|v| match v {
+            VertAlign::Superscript => "superscript",
+            VertAlign::Subscript => "subscript",
+        }),
+        color: font.color.as_ref().and_then(hex),
+        fill: styles
+            .fills
+            .get(xf.fill_id)
+            .and_then(|f| f.color.as_ref())
+            .and_then(hex),
+        border: Borders {
+            top: side(&border.top),
+            right: side(&border.right),
+            bottom: side(&border.bottom),
+            left: side(&border.left),
+            diagonal_down: side(&border.diagonal_down),
+            diagonal_up: side(&border.diagonal_up),
+        },
+        h_align: a.horizontal.clone(),
+        v_align: a.vertical.clone(),
+        wrap: a.wrap,
+        indent: a.indent,
+        rotation: a.rotation,
+        number_format: styles
+            .number_format(xf.num_fmt_id)
+            .filter(|f| f != "General"),
+    }
 }
 
 fn image_view(r: Rendered, grid: &SheetGrid) -> ImageView {

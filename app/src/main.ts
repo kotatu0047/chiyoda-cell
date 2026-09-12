@@ -8,6 +8,7 @@ import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import sheetsCoreJaJP from '@univerjs/preset-sheets-core/locales/ja-JP'
 import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
+import { styleId, toStyleData } from './styles'
 import type { SheetView, ViewData } from './view'
 import '@univerjs/preset-sheets-core/lib/index.css'
 import '@univerjs/preset-sheets-drawing/lib/index.css'
@@ -83,32 +84,39 @@ function toWorkbookData(view: ViewData): Partial<IWorkbookData> {
   view.sheets.forEach((sheet, index) => {
     sheets[sheetId(index)] = toWorksheetData(sheet, sheetId(index))
   })
+  const styles = Object.fromEntries(view.styles.map((style, index) => [styleId(index), toStyleData(style)]))
   return {
     id: 'workbook',
     name: 'chiyoda',
     locale: LocaleType.JA_JP,
-    styles: {},
+    styles,
     sheetOrder: Object.keys(sheets),
     sheets,
   }
 }
 
 function toWorksheetData(sheet: SheetView, id: string): Partial<IWorksheetData> {
-  const cellData: Record<number, Record<number, { v: string | number | boolean }>> = {}
+  const cellData: Record<number, Record<number, { v?: string | number | boolean, s?: string }>> = {}
   for (const cell of sheet.cells) {
-    (cellData[cell.row] ??= {})[cell.col] = { v: cell.value }
+    (cellData[cell.row] ??= {})[cell.col] = {
+      v: cell.value,
+      // 書式の指定が無いセルも、標準の書式（x0 = 游ゴシックなど）で表示する
+      s: styleId(cell.style ?? 0),
+    }
   }
-  const columnData = Object.fromEntries(
-    Object.entries(sheet.columnWidths).map(([col, w]) => [col, { w }]),
-  )
-  const rowData = Object.fromEntries(
-    // ia = 自動の高さ調整をしない（xlsx の行高をそのまま使う）
-    Object.entries(sheet.rowHeights).map(([row, h]) => [row, { h, ia: BooleanNumber.FALSE }]),
-  )
+  const columnData: Record<string, { w?: number, s?: string }> = {}
+  for (const [col, w] of Object.entries(sheet.columnWidths)) (columnData[col] ??= {}).w = w
+  for (const [col, s] of Object.entries(sheet.columnStyles)) (columnData[col] ??= {}).s = styleId(s)
+  const rowData: Record<string, { h?: number, ia?: BooleanNumber, s?: string }> = {}
+  // ia = 自動の高さ調整をしない（xlsx の行高をそのまま使う）
+  for (const [row, h] of Object.entries(sheet.rowHeights)) rowData[row] = { h, ia: BooleanNumber.FALSE }
+  for (const [row, s] of Object.entries(sheet.rowStyles)) (rowData[row] ??= {}).s = styleId(s)
   return {
     id,
     name: sheet.name,
     hidden: sheet.hidden ? BooleanNumber.TRUE : BooleanNumber.FALSE,
+    // 値の無いセルは、ワークシートの既定の書式（標準の書式）で表示する
+    defaultStyle: styleId(0),
     rowCount: sheet.rowCount,
     columnCount: sheet.columnCount,
     defaultColumnWidth: sheet.defaultColumnWidth,

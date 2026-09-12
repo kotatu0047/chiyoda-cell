@@ -72,8 +72,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     html.push_str("</svg>");
     for cell in &sheet.cells {
         let text = match &cell.value {
-            serde_json::Value::String(s) => s.clone(),
-            v => v.to_string(),
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+            None => continue,
         };
         let _ = write!(
             html,

@@ -3,8 +3,9 @@
 use roxmltree::Node;
 
 use crate::rels::{REL_OFFICE_DOCUMENT, Relationships};
+use crate::styles::Stylesheet;
 use crate::theme::Theme;
-use crate::xml::{self, NS_R, attr_f64, child, children, path};
+use crate::xml::{self, NS_R, child, children};
 use crate::{Error, Package, Result};
 
 #[derive(Debug, Clone)]
@@ -14,6 +15,7 @@ pub struct Workbook {
     pub sheets: Vec<SheetRef>,
     pub shared_strings: Vec<String>,
     pub theme: Theme,
+    pub styles: Stylesheet,
     pub default_font: Font,
 }
 
@@ -65,20 +67,25 @@ impl Workbook {
             Some(r) if package.contains(&r.target) => Theme::read(package, &r.target)?,
             _ => Theme::office(),
         };
-        let default_font = match rels.by_type_suffix("styles") {
-            Some(r) if package.contains(&r.target) => read_default_font(package, &r.target)?,
-            _ => None,
-        }
-        .unwrap_or(Font {
-            name: "Calibri".into(),
-            size: 11.0,
-        });
+        let styles = match rels.by_type_suffix("styles") {
+            Some(r) if package.contains(&r.target) => Stylesheet::read(package, &r.target)?,
+            _ => Stylesheet::default(),
+        };
+        // 既定のフォントは、フォント一覧の先頭（「標準」スタイルが使うもの）
+        let first = styles.fonts.first();
+        let default_font = Font {
+            name: first
+                .and_then(|f| f.name.clone())
+                .unwrap_or_else(|| "Calibri".into()),
+            size: first.and_then(|f| f.size).unwrap_or(11.0),
+        };
 
         Ok(Self {
             part,
             sheets,
             shared_strings,
             theme,
+            styles,
             default_font,
         })
     }
@@ -105,21 +112,4 @@ pub(crate) fn rich_text(node: Node) -> String {
         }
     }
     out
-}
-
-fn read_default_font(package: &Package, part: &str) -> Result<Option<Font>> {
-    let text = xml::read_text(package, part)?;
-    let doc = xml::parse(part, &text)?;
-    let Some(font) = path(doc.root_element(), &["fonts", "font"]) else {
-        return Ok(None);
-    };
-    Ok(Some(Font {
-        name: child(font, "name")
-            .and_then(|n| n.attribute("val"))
-            .unwrap_or("Calibri")
-            .to_owned(),
-        size: child(font, "sz")
-            .and_then(|n| attr_f64(n, "val"))
-            .unwrap_or(11.0),
-    }))
 }

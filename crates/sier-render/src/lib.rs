@@ -9,4 +9,4 @@ mod text;
 mod view;
 
 pub use grid::SheetGrid;
-pub use view::{CellView, ImageView, SheetView, View, build_view};
+pub use view::{BorderSide, Borders, CellStyle, CellView, ImageView, SheetView, View, build_view};

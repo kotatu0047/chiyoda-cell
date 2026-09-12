@@ -37,9 +37,10 @@ fn sheet_and_drawing_are_resolved() {
         last_row: 1,
         last_col: 20
     }));
-    assert!(sheet.cells.iter().any(
-        |c| c.value == sier_ooxml::worksheet::Value::Text("システム構成図（サンプル）".into())
-    ));
+    assert!(sheet.cells.iter().any(|c| c.value
+        == Some(sier_ooxml::worksheet::Value::Text(
+            "システム構成図（サンプル）".into()
+        ))));
 }
 
 #[test]

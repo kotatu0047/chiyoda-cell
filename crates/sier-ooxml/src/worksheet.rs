@@ -20,6 +20,8 @@ pub struct Worksheet {
     pub columns: Vec<ColumnRange>,
     /// 高さが指定された行（0 始まりの行番号, pt）
     pub row_heights: Vec<(u32, f64)>,
+    /// 行全体に書式が設定された行（0 始まりの行番号, 書式番号）
+    pub row_styles: Vec<(u32, u32)>,
     pub cells: Vec<Cell>,
     pub merges: Vec<CellRange>,
     /// 図形・画像のパーツ名
@@ -34,13 +36,18 @@ pub struct ColumnRange {
     /// 文字数単位
     pub width: f64,
     pub hidden: bool,
+    /// 列全体の書式番号
+    pub style: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// 値か書式のあるセル。罫線だけの空セルも含む。
 pub struct Cell {
     pub row: u32,
     pub col: u32,
-    pub value: Value,
+    pub value: Option<Value>,
+    /// 書式番号（`Stylesheet::cell_xfs` の添字、0 は標準）
+    pub style: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +80,7 @@ impl Worksheet {
             .unwrap_or_default();
 
         let mut row_heights = Vec::new();
+        let mut row_styles = Vec::new();
         let mut cells = Vec::new();
         if let Some(data) = child(root, "sheetData") {
             let mut next_row = 0;
@@ -84,6 +92,11 @@ impl Worksheet {
                 } else if let Some(ht) = attr_f64(row, "ht") {
                     row_heights.push((row_index, ht));
                 }
+                if attr_bool(row, "customFormat") == Some(true)
+                    && let Some(s) = attr_u32(row, "s")
+                {
+                    row_styles.push((row_index, s));
+                }
                 let mut next_col = 0;
                 for c in children(row, "c") {
                     let (r, col) = c
@@ -91,8 +104,15 @@ impl Worksheet {
                         .and_then(parse_cell_ref)
                         .unwrap_or((row_index, next_col));
                     next_col = col + 1;
-                    if let Some(value) = parse_value(c, shared_strings) {
-                        cells.push(Cell { row: r, col, value });
+                    let value = parse_value(c, shared_strings);
+                    let style = attr_u32(c, "s").unwrap_or(0);
+                    if value.is_some() || style != 0 {
+                        cells.push(Cell {
+                            row: r,
+                            col,
+                            value,
+                            style,
+                        });
                     }
                 }
             }
@@ -123,6 +143,7 @@ impl Worksheet {
                 .unwrap_or(15.0),
             columns,
             row_heights,
+            row_styles,
             cells,
             merges,
             drawing,
@@ -136,6 +157,7 @@ fn parse_column(col: Node) -> Option<ColumnRange> {
         last: attr_u32(col, "max")?.checked_sub(1)?,
         width: attr_f64(col, "width").unwrap_or(0.0),
         hidden: attr_bool(col, "hidden").unwrap_or(false),
+        style: attr_u32(col, "style"),
     })
 }
 
