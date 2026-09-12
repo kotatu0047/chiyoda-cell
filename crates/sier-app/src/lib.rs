@@ -11,9 +11,10 @@ mod model;
 mod share;
 
 pub use error::{Error, Result};
-pub use model::{History, Opened, RevisionInfo, RevisionView, SaveResult, Saved};
+pub use model::{Changes, History, Opened, RevisionInfo, RevisionView, SaveResult, Saved};
 pub use share::{ShareResult, pull, push};
-pub use sier_ooxml::edit::{CellEdit, EditValue};
+pub use sier_ooxml::edit::{CachedValue, CellEdit, EditValue};
+pub use sier_ooxml::structure::StructuralEdit;
 pub use sier_sync::{Change, ConflictCopy, MergePlan, Resolution, Watch};
 
 use std::path::Path;
@@ -21,6 +22,7 @@ use std::path::Path;
 use sier_diff::{WorkbookDiff, canonical_workbook, diff_workbooks};
 use sier_ooxml::Package;
 use sier_ooxml::edit::apply_edits;
+use sier_ooxml::structure::apply_structural;
 use sier_render::View;
 use sier_store::{Store, default_author};
 
@@ -90,12 +92,12 @@ pub fn save(sier: &Path, xlsx: &Path, message: &str) -> Result<Saved> {
 ///
 /// `.sier` なら新しいリビジョンを積む。xlsx をそのまま開いている場合は、そのファイルを
 /// 書き換える（履歴は残らない。履歴を残すには [`start_history`] で `.sier` にする）。
-pub fn save_edits(path: &Path, edits: &[CellEdit], message: &str) -> Result<SaveResult> {
+pub fn save_edits(path: &Path, changes: &Changes, message: &str) -> Result<SaveResult> {
     if is_sier(path) {
         let mut store = Store::open(path)?;
         let head = store.head()?.ok_or(Error::NoRevisions)?;
         let mut package = store.package(head.id)?;
-        let changed = apply_edits(&mut package, edits)?;
+        let changed = apply_changes(&mut package, changes)?;
         let commit = store.commit(&package, &default_author(), message)?;
         return Ok(SaveResult {
             kind: "sier",
@@ -107,7 +109,7 @@ pub fn save_edits(path: &Path, edits: &[CellEdit], message: &str) -> Result<Save
     }
 
     let mut package = Package::from_bytes(std::fs::read(path)?)?;
-    let changed = apply_edits(&mut package, edits)?;
+    let changed = apply_changes(&mut package, changes)?;
     sier_store::write_atomic(path, &package.to_bytes()?)?;
     Ok(SaveResult {
         kind: "xlsx",
@@ -116,6 +118,14 @@ pub fn save_edits(path: &Path, edits: &[CellEdit], message: &str) -> Result<Save
         created: false,
         revision: None,
     })
+}
+
+/// 行や列の増減を先に反映してから、セルの値を書き換える。
+/// （画面で見えている位置は、行や列を動かした後のものなので、この順になる）
+fn apply_changes(package: &mut Package, changes: &Changes) -> Result<usize> {
+    apply_structural(package, &changes.structural)?;
+    let cells = apply_edits(package, &changes.cells)?;
+    Ok(cells + changes.structural.len())
 }
 
 /// xlsx の履歴を取り始める。同じ場所に `.sier` を作り、今の内容を最初の版として保存する。

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sier_ooxml::Package;
 use sier_ooxml::edit::{CellEdit, EditValue, apply_edits};
+use sier_ooxml::structure::{StructuralEdit, apply_structural};
 use sier_ooxml::worksheet::Value;
 use sier_ooxml::{Workbook, Worksheet};
 use sier_store::Store;
@@ -206,6 +207,92 @@ fn several_changes_are_listed_once_each() {
     let plan = merge::plan(&our_store, &their_store).unwrap();
     assert_eq!(plan.conflicts.len(), 1, "同じセルが 2 回出ている");
     assert_eq!(plan.automatic.len(), 1, "同じセルが 2 回出ている");
+}
+
+/// 相手が行を挿入し、自分は別の行を直した場合。
+#[test]
+fn a_row_inserted_by_the_other_side_is_brought_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ours, theirs) = two_copies(dir.path());
+
+    // 自分: 既存の行の備考を直す
+    edit_and_save(
+        &ours,
+        "山田",
+        "備考を直した",
+        &[text(SHEET, 3, 5, "認証は SSO（更新）")],
+    );
+
+    // 相手: 5 行目に行を挿入して、内容を入れる
+    {
+        let mut store = Store::open(&theirs).unwrap();
+        let head = store.head().unwrap().unwrap();
+        let mut package = store.package(head.id).unwrap();
+        apply_structural(&mut package, &[StructuralEdit::insert_rows(SHEET, 5, 1)]).unwrap();
+        apply_edits(
+            &mut package,
+            &[
+                text(SHEET, 5, 0, "SC-010"),
+                text(SHEET, 5, 1, "追加された画面"),
+            ],
+        )
+        .unwrap();
+        store.commit(&package, "佐藤", "画面を 1 つ追加").unwrap();
+    }
+
+    let mut our_store = Store::open(&ours).unwrap();
+    let their_store = Store::open(&theirs).unwrap();
+    let plan = merge::plan(&our_store, &their_store).unwrap();
+
+    assert_eq!(plan.structural.len(), 1, "行の挿入を見つけていない");
+    assert!(plan.is_clean(), "衝突しないはず: {:?}", plan.conflicts);
+
+    let merged = merge::apply(&mut our_store, &plan, &[], "取り込み", "山田").unwrap();
+    // 相手が足した行が入り、自分の変更も残っている
+    assert_eq!(
+        value_at(&our_store, merged.id, 5, 1),
+        Some(Value::Text("追加された画面".into()))
+    );
+    assert_eq!(
+        value_at(&our_store, merged.id, 3, 5),
+        Some(Value::Text("認証は SSO（更新）".into()))
+    );
+    // 挿入で 1 行ずつ下がる（もとは 5 行目が SC-003、6 行目が SC-004）
+    assert_eq!(
+        value_at(&our_store, merged.id, 6, 0),
+        Some(Value::Text("SC-003".into()))
+    );
+    assert_eq!(
+        value_at(&our_store, merged.id, 7, 0),
+        Some(Value::Text("SC-004".into()))
+    );
+}
+
+/// 両方が行を増減している場合は、行の増減は取り込まず、注意書きを出す。
+#[test]
+fn both_sides_changing_rows_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ours, theirs) = two_copies(dir.path());
+
+    for (path, author, at) in [(&ours, "山田", 5), (&theirs, "佐藤", 6)] {
+        let mut store = Store::open(path).unwrap();
+        let head = store.head().unwrap().unwrap();
+        let mut package = store.package(head.id).unwrap();
+        apply_structural(&mut package, &[StructuralEdit::insert_rows(SHEET, at, 1)]).unwrap();
+        apply_edits(&mut package, &[text(SHEET, at, 0, "追加")]).unwrap();
+        store.commit(&package, author, "行を追加").unwrap();
+    }
+
+    let our_store = Store::open(&ours).unwrap();
+    let their_store = Store::open(&theirs).unwrap();
+    let plan = merge::plan(&our_store, &their_store).unwrap();
+
+    assert!(plan.structural.is_empty());
+    assert!(
+        plan.notes.iter().any(|n| n.contains("両方で行が増減")),
+        "注意書きが無い: {:?}",
+        plan.notes
+    );
 }
 
 #[test]

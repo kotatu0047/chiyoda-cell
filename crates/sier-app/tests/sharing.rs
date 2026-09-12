@@ -2,7 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use sier_app::{CellEdit, EditValue, ShareResult};
+use sier_app::{CellEdit, Changes, EditValue, ShareResult};
+
+/// セルの書き換えだけをまとめる。
+fn cells(cells: Vec<CellEdit>) -> Changes {
+    Changes {
+        cells,
+        ..Default::default()
+    }
+}
 
 fn sample() -> PathBuf {
     PathBuf::from(concat!(
@@ -48,7 +56,12 @@ fn sending_again_after_editing_replaces_the_shared_file() {
     let (sier, shared) = setup(dir.path());
     sier_app::push(&sier, &shared).unwrap();
 
-    sier_app::save_edits(&sier, &[edit(3, 1, "ログイン画面（改）")], "画面名を直した").unwrap();
+    sier_app::save_edits(
+        &sier,
+        &cells(vec![edit(3, 1, "ログイン画面（改）")]),
+        "画面名を直した",
+    )
+    .unwrap();
     let result = sier_app::push(&sier, &shared).unwrap();
     assert!(matches!(result, ShareResult::Copied { .. }));
 
@@ -67,7 +80,7 @@ fn sending_when_the_shared_file_is_newer_does_nothing() {
     let remote = shared.join("設計書.sier");
     sier_app::save_edits(
         &remote,
-        &[edit(3, 1, "ログイン画面（共有）")],
+        &cells(vec![edit(3, 1, "ログイン画面（共有）")]),
         "共有側の変更",
     )
     .unwrap();
@@ -84,7 +97,7 @@ fn receiving_brings_the_shared_changes() {
     let remote = shared.join("設計書.sier");
     sier_app::save_edits(
         &remote,
-        &[edit(3, 1, "ログイン画面（共有）")],
+        &cells(vec![edit(3, 1, "ログイン画面（共有）")]),
         "共有側の変更",
     )
     .unwrap();
@@ -103,8 +116,13 @@ fn both_sides_changed_needs_a_merge() {
     sier_app::push(&sier, &shared).unwrap();
     let remote = shared.join("設計書.sier");
 
-    sier_app::save_edits(&sier, &[edit(3, 5, "手元の備考")], "手元の変更").unwrap();
-    sier_app::save_edits(&remote, &[edit(4, 1, "検索画面（共有）")], "共有側の変更").unwrap();
+    sier_app::save_edits(&sier, &cells(vec![edit(3, 5, "手元の備考")]), "手元の変更").unwrap();
+    sier_app::save_edits(
+        &remote,
+        &cells(vec![edit(4, 1, "検索画面（共有）")]),
+        "共有側の変更",
+    )
+    .unwrap();
 
     let result = sier_app::pull(&sier, &shared).unwrap();
     let ShareResult::NeedsMerge { plan, theirs } = result else {
@@ -126,8 +144,13 @@ fn after_merging_the_result_can_be_sent_back() {
     sier_app::push(&sier, &shared).unwrap();
     let remote = shared.join("設計書.sier");
 
-    sier_app::save_edits(&sier, &[edit(3, 5, "手元の備考")], "手元の変更").unwrap();
-    sier_app::save_edits(&remote, &[edit(4, 1, "検索画面（共有）")], "共有側の変更").unwrap();
+    sier_app::save_edits(&sier, &cells(vec![edit(3, 5, "手元の備考")]), "手元の変更").unwrap();
+    sier_app::save_edits(
+        &remote,
+        &cells(vec![edit(4, 1, "検索画面（共有）")]),
+        "共有側の変更",
+    )
+    .unwrap();
     sier_app::merge_conflict_copy(&sier, &remote, &[], "共有から取り込み").unwrap();
 
     // 取り込んだ後は、そのまま共有フォルダへ送れる

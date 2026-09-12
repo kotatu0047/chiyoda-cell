@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
 use sier_app::{
-    CellEdit, Change, ConflictCopy, History, MergePlan, Opened, Resolution, RevisionInfo,
+    Change, Changes, ConflictCopy, History, MergePlan, Opened, Resolution, RevisionInfo,
     RevisionView, SaveResult, Saved, ShareResult, Watch,
 };
 
@@ -52,8 +52,8 @@ fn export_xlsx(sier: PathBuf, revision: Option<i64>, output: PathBuf) -> Answer<
 
 /// 画面での編集を保存する（`.sier` なら新しい版、xlsx ならそのファイルを書き換える）。
 #[tauri::command]
-fn save_edits(path: PathBuf, edits: Vec<CellEdit>, message: String) -> Answer<SaveResult> {
-    fail(sier_app::save_edits(&path, &edits, &message))
+fn save_edits(path: PathBuf, changes: Changes, message: String) -> Answer<SaveResult> {
+    fail(sier_app::save_edits(&path, &changes, &message))
 }
 
 /// xlsx の履歴を取り始める（同じ場所に `.sier` を作る）。

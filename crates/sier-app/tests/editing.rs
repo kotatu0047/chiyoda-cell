@@ -2,7 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use sier_app::{CellEdit, EditValue};
+use sier_app::{CellEdit, Changes, EditValue};
+
+/// セルの書き換えだけをまとめる。
+fn cells(cells: Vec<CellEdit>) -> Changes {
+    Changes {
+        cells,
+        ..Default::default()
+    }
+}
 
 fn sample(name: &str) -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples")).join(name)
@@ -44,7 +52,7 @@ fn editing_a_sier_adds_a_revision() {
 
     let result = sier_app::save_edits(
         &sier,
-        &[edit("画面一覧", 3, 1, "ログイン画面（改訂）")],
+        &cells(vec![edit("画面一覧", 3, 1, "ログイン画面（改訂）")]),
         "画面名を直した",
     )
     .unwrap();
@@ -68,7 +76,12 @@ fn editing_an_xlsx_writes_the_file_itself() {
     let dir = tempfile::tempdir().unwrap();
     let xlsx = copy_sample(dir.path(), "diff-before.xlsx");
 
-    let result = sier_app::save_edits(&xlsx, &[edit("画面一覧", 3, 5, "備考を更新")], "").unwrap();
+    let result = sier_app::save_edits(
+        &xlsx,
+        &cells(vec![edit("画面一覧", 3, 5, "備考を更新")]),
+        "",
+    )
+    .unwrap();
     assert_eq!(result.kind, "xlsx");
     assert!(result.revision.is_none(), "xlsx には履歴が付かない");
 
@@ -104,7 +117,7 @@ fn editing_keeps_shapes_and_formats() {
     let xlsx = copy_sample(dir.path(), "shapes-demo.xlsx");
     let before = sier_app::open(&xlsx).unwrap();
 
-    sier_app::save_edits(&xlsx, &[edit("構成図", 0, 41, "佐藤")], "").unwrap();
+    sier_app::save_edits(&xlsx, &cells(vec![edit("構成図", 0, 41, "佐藤")]), "").unwrap();
 
     let after = sier_app::open(&xlsx).unwrap();
     assert_eq!(

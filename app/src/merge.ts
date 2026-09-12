@@ -22,10 +22,18 @@ export function showMergeDialog(
   const dialog = element('div', 'dialog')
   dialog.append(element('h2', '', `競合コピーを取り込む（${label}）`))
 
-  const summary = plan.conflicts.length === 0
-    ? `そのまま取り込めるセルが ${plan.automatic.length} 個あります。衝突はありません。`
-    : `そのまま取り込めるセル ${plan.automatic.length} 個、どちらか選ぶセル ${plan.conflicts.length} 個。`
-  dialog.append(element('p', '', summary))
+  const parts = []
+  if (plan.structural.length > 0) {
+    const rows = plan.structural
+      .map(s => `${s.shift.insert ? '挿入' : '削除'} ${s.shift.count} ${s.shift.axis === 'row' ? '行' : '列'}`)
+      .join('、')
+    parts.push(`相手が変えた行・列（${rows}）`)
+  }
+  parts.push(`そのまま取り込めるセル ${plan.automatic.length} 個`)
+  parts.push(
+    plan.conflicts.length === 0 ? '衝突はありません' : `どちらか選ぶセル ${plan.conflicts.length} 個`,
+  )
+  dialog.append(element('p', '', `${parts.join('、')}。`))
   for (const note of plan.notes) {
     dialog.append(element('p', 'note', `注意: ${note}`))
   }

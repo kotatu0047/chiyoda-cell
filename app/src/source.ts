@@ -2,7 +2,10 @@
 // ブラウザでの開発時は `sier` コマンドが書き出した JSON を読む。
 
 import type { History, WorkbookDiff } from './diff'
+import type { StructuralEdit } from './structural'
 import type { ViewData } from './view'
+
+export type { StructuralEdit }
 
 export interface Opened {
   kind: 'xlsx' | 'sier'
@@ -55,6 +58,8 @@ export interface MergePlan {
   base: number | null
   ours: number
   theirs: number
+  /** 相手が入れた・消した行 */
+  structural: StructuralEdit[]
   automatic: { sheet: string, row: number, col: number, value?: string }[]
   conflicts: { sheet: string, row: number, col: number, base?: string, ours?: string, theirs?: string }[]
   notes: string[]

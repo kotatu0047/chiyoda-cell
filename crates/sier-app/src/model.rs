@@ -1,8 +1,10 @@
 //! 画面に渡すデータの形。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sier_diff::WorkbookDiff;
 use sier_diff::diff::Summary;
+use sier_ooxml::edit::CellEdit;
+use sier_ooxml::structure::StructuralEdit;
 use sier_render::View;
 
 #[derive(Debug, Serialize)]
@@ -66,6 +68,22 @@ impl RevisionInfo {
             part_count: revision.part_count,
             changes,
         }
+    }
+}
+
+/// 画面でのひとまとまりの編集。行や列の増減を先に、セルの値を後に反映する。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    #[serde(default)]
+    pub structural: Vec<StructuralEdit>,
+    #[serde(default)]
+    pub cells: Vec<CellEdit>,
+}
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.structural.is_empty() && self.cells.is_empty()
     }
 }
 

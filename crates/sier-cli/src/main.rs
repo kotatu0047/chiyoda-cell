@@ -292,7 +292,11 @@ fn edit(file: &Path, sheet: &str, cell: &str, value: &str, message: &str) -> Res
         value,
     };
 
-    let result = sier_app::save_edits(file, &[edit], message)?;
+    let changes = sier_app::Changes {
+        cells: vec![edit],
+        ..Default::default()
+    };
+    let result = sier_app::save_edits(file, &changes, message)?;
     match result.revision {
         Some(revision) => println!(
             "{sheet}!{cell} を書き換え、リビジョン {} として保存しました",

@@ -10,9 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use sier_ooxml::Package;
 use sier_ooxml::edit::{CellEdit, EditValue, apply_edits};
+use sier_ooxml::structure::{StructuralEdit, apply_structural};
 use sier_ooxml::worksheet::Value;
 use sier_ooxml::{Workbook, Worksheet};
 use sier_store::{Revision, Store};
+use similar::TextDiff;
 
 use crate::{Error, Result};
 
@@ -31,6 +33,8 @@ pub struct MergePlan {
     pub theirs: i64,
     /// 相手側の最新版の指紋（取り込んだ記録に使う）
     pub theirs_fingerprint: String,
+    /// 相手が入れた・消した行（そのまま取り込む）
+    pub structural: Vec<StructuralEdit>,
     /// そのまま取り込めるセル
     pub automatic: Vec<CellChange>,
     /// 人が決める必要があるセル
@@ -83,12 +87,35 @@ pub fn plan(ours: &Store, theirs: &Store) -> Result<MergePlan> {
     let their_head = theirs.head()?.ok_or(Error::NoRevisions)?;
 
     let base = common_ancestor(ours, theirs)?;
-    let base_cells = match base {
-        Some(revision) => cells_of(&ours.package(revision)?)?,
+    let base_package = match base {
+        Some(revision) => Some(ours.package(revision)?),
+        None => None,
+    };
+    let our_package = ours.package(our_head.id)?;
+    let their_package = theirs.package(their_head.id)?;
+
+    let mut notes = Vec::new();
+    // 相手が行を増減している場合は、まず同じ増減を自分側にも入れて、位置を合わせる
+    let structural = match &base_package {
+        Some(base) => row_operations(base, &our_package, &their_package, &mut notes)?,
+        None => Vec::new(),
+    };
+
+    // 位置を合わせた状態で、セルを見比べる
+    let base_cells = match &base_package {
+        Some(package) => {
+            let mut aligned = package.clone();
+            apply_structural(&mut aligned, &structural)?;
+            cells_of(&aligned)?
+        }
         None => Cells::new(),
     };
-    let our_cells = cells_of(&ours.package(our_head.id)?)?;
-    let their_cells = cells_of(&theirs.package(their_head.id)?)?;
+    let our_cells = {
+        let mut aligned = our_package.clone();
+        apply_structural(&mut aligned, &structural)?;
+        cells_of(&aligned)?
+    };
+    let their_cells = cells_of(&their_package)?;
 
     let mut automatic = Vec::new();
     let mut conflicts = Vec::new();
@@ -122,7 +149,6 @@ pub fn plan(ours: &Store, theirs: &Store) -> Result<MergePlan> {
         }
     }
 
-    let mut notes = Vec::new();
     if base.is_none() {
         notes.push(
             "共通の祖先が見つかりません。相手の変更だけを見て取り込むため、確認してください".into(),
@@ -142,6 +168,7 @@ pub fn plan(ours: &Store, theirs: &Store) -> Result<MergePlan> {
         ours: our_head.id,
         theirs: their_head.id,
         theirs_fingerprint: theirs.fingerprint(their_head.id)?,
+        structural,
         automatic,
         conflicts,
         notes,
@@ -166,6 +193,8 @@ pub fn apply(
     }
 
     let mut package = ours.package(plan.ours)?;
+    // 行の増減を先に反映してから、セルの値を入れる
+    apply_structural(&mut package, &plan.structural)?;
     apply_edits(&mut package, &edits)?;
     let commit = ours.commit(&package, author, message)?;
     let revision = commit.revision().clone();
@@ -178,8 +207,9 @@ pub fn apply(
         Some(revision.id),
         "merge",
         &format!(
-            "相手の版 {} を取り込み（自動 {} セル、衝突 {} セル、祖先 {}）",
+            "相手の版 {} を取り込み（行の増減 {} 件、自動 {} セル、衝突 {} セル、祖先 {}）",
             plan.theirs,
+            plan.structural.len(),
             plan.automatic.len(),
             plan.conflicts.len(),
             plan.base.map_or("なし".to_owned(), |b| b.to_string())
@@ -200,6 +230,101 @@ fn common_ancestor(ours: &Store, theirs: &Store) -> Result<Option<i64>> {
         }
     }
     Ok(None)
+}
+
+/// 相手が入れた・消した行を見つける。
+///
+/// 行の中身（値の並び）を目印にして、祖先と相手を突き合わせる。自分側も行を増減している場合は、
+/// どちらに合わせるべきか決められないので、注意書きだけ出して何もしない。
+fn row_operations(
+    base: &Package,
+    ours: &Package,
+    theirs: &Package,
+    notes: &mut Vec<String>,
+) -> Result<Vec<StructuralEdit>> {
+    let mut operations = Vec::new();
+    let base_cells = cells_of(base)?;
+    let our_cells = cells_of(ours)?;
+    let their_cells = cells_of(theirs)?;
+
+    for sheet in sheet_names(&base_cells) {
+        let base_rows = row_signatures(&base_cells, sheet);
+        let our_rows = row_signatures(&our_cells, sheet);
+        let their_rows = row_signatures(&their_cells, sheet);
+
+        let theirs_changed = row_diff(&base_rows, &their_rows);
+        if theirs_changed.is_empty() {
+            continue;
+        }
+        if !row_diff(&base_rows, &our_rows).is_empty() {
+            notes.push(format!(
+                "シート「{sheet}」は両方で行が増減しているため、行の増減は取り込みません"
+            ));
+            continue;
+        }
+        for operation in theirs_changed {
+            operations.push(match operation {
+                RowOperation::Inserted { at, count } => {
+                    StructuralEdit::insert_rows(sheet, at, count)
+                }
+                RowOperation::Deleted { at, count } => {
+                    StructuralEdit::delete_rows(sheet, at, count)
+                }
+            });
+        }
+    }
+    Ok(operations)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowOperation {
+    Inserted { at: u32, count: u32 },
+    Deleted { at: u32, count: u32 },
+}
+
+/// 中身のある行を「行番号と、その行の中身」の並びにする。
+fn row_signatures(cells: &Cells, sheet: &str) -> Vec<(u32, String)> {
+    let mut rows: BTreeMap<u32, String> = BTreeMap::new();
+    for ((name, row, col), value) in cells {
+        if name != sheet {
+            continue;
+        }
+        let entry = rows.entry(*row).or_default();
+        entry.push_str(&format!("{col}={}\u{1}", display(value)));
+    }
+    rows.into_iter().collect()
+}
+
+/// 祖先と相手の行を突き合わせて、増えた行・消えた行を見つける。
+fn row_diff(base: &[(u32, String)], other: &[(u32, String)]) -> Vec<RowOperation> {
+    let base_text: Vec<&str> = base.iter().map(|(_, text)| text.as_str()).collect();
+    let other_text: Vec<&str> = other.iter().map(|(_, text)| text.as_str()).collect();
+    let diff = TextDiff::from_slices(&base_text, &other_text);
+
+    let mut operations = Vec::new();
+    for op in diff.ops() {
+        let (old_range, new_range) = (op.old_range(), op.new_range());
+        match op.tag() {
+            similar::DiffTag::Insert => {
+                // 相手にだけある行 → その位置に行が入った
+                let at = other[new_range.start].0;
+                operations.push(RowOperation::Inserted {
+                    at,
+                    count: new_range.len() as u32,
+                });
+            }
+            similar::DiffTag::Delete => {
+                let at = base[old_range.start].0;
+                operations.push(RowOperation::Deleted {
+                    at,
+                    count: old_range.len() as u32,
+                });
+            }
+            // 中身が変わっただけの行は、セル単位で見る
+            similar::DiffTag::Equal | similar::DiffTag::Replace => {}
+        }
+    }
+    operations
 }
 
 fn cells_of(package: &Package) -> Result<Cells> {
