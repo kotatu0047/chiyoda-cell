@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
 use sier_app::{
-    Change, Changes, ConflictCopy, History, MergePlan, Opened, Resolution, RevisionInfo,
+    Change, Changes, ConflictCopy, Folder, History, MergePlan, Opened, Resolution, RevisionInfo,
     RevisionView, SaveResult, Saved, ShareResult, Watch,
 };
 
@@ -61,6 +61,18 @@ fn save_edits(path: PathBuf, changes: Changes, message: String) -> Answer<SaveRe
 fn start_history(xlsx: PathBuf) -> Answer<Opened> {
     let (sier, _saved) = fail(sier_app::start_history(&xlsx))?;
     fail(sier_app::open(&sier))
+}
+
+/// フォルダの中身を一覧する（Explorer メタファ）。
+#[tauri::command]
+fn browse_folder(path: PathBuf) -> Answer<Folder> {
+    fail(sier_app::browse(&path))
+}
+
+/// ファイルを複製する（履歴ごとコピーする）。
+#[tauri::command]
+fn duplicate_file(path: PathBuf) -> Answer<String> {
+    fail(sier_app::duplicate(&path)).map(|p| p.display().to_string())
 }
 
 /// 同じフォルダにある競合コピーを探す。
@@ -151,6 +163,8 @@ pub fn run() {
             save_edits,
             start_history,
             export_xlsx,
+            browse_folder,
+            duplicate_file,
             conflict_copies,
             merge_preview,
             merge_commit,

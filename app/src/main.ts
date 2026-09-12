@@ -10,6 +10,7 @@ import sheetsCoreJaJP from '@univerjs/preset-sheets-core/locales/ja-JP'
 import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
 import type { History, WorkbookDiff } from './diff'
+import { renderFolder, type FileEntry, type Folder } from './folder'
 import { renderHistory } from './history'
 import { isUnsavable, labelFor, touchedCells } from './unsupported'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
@@ -58,6 +59,10 @@ interface State {
   staleOnDisk: boolean
   /** まだ保存できない編集（行の挿入や書式の変更）の名前 */
   unsavable: Set<string>
+  /** 左パネルのどちらを見せるか */
+  panelTab: 'folder' | 'history'
+  /** 今見ているフォルダの中身 */
+  folder: Folder | null
 }
 
 let state: State
@@ -90,6 +95,11 @@ async function main() {
     conflicts: [],
     staleOnDisk: false,
     unsavable: new Set(),
+    // ?panel=folder で、はじめからフォルダを見せる（確認用）
+    panelTab: new URLSearchParams(location.search).get('panel') === 'folder' || !opened.history
+      ? 'folder'
+      : 'history',
+    folder: null,
   }
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 's') {
@@ -437,6 +447,7 @@ async function saveEdits() {
 
   lastSaveAt = Date.now()
   state.staleOnDisk = false
+  if (state.folder) void refreshFolder().catch(showError)
   if (result.kind === 'sier' && result.revision) {
     const history = await state.source.history?.(state.path)
     if (history) state.history = history
@@ -467,6 +478,9 @@ async function show(opened: Opened) {
   state.revision = opened.revision ?? null
   state.view = opened.view
   state.diff = opened.diff ?? null
+  // 別のフォルダのファイルかもしれないので、一覧は読み直す
+  state.folder = null
+  if (!opened.history) state.panelTab = 'folder'
   renderToolbar()
   await render()
   await findConflicts()
@@ -557,10 +571,15 @@ async function render() {
     warnings.push(...sheet.warnings.map(w => `${sheet.name}: ${w}`))
   }
 
-  panel.hidden = state.history === null
+  panel.hidden = state.history === null && !state.source.browse
   renderHistoryPanel = () => {
+    const content = panelContent()
+    if (state.panelTab === 'folder') {
+      renderFolderPanel(content)
+      return
+    }
     if (!state.history || state.revision === null) return
-    renderHistory(panel, state.history, state.revision, state.highlight, state.diff, {
+    renderHistory(content, state.history, state.revision, state.highlight, state.diff, {
       onSelect: revision => void select(revision).catch(showError),
       onToggleHighlight: (enabled) => {
         // 画面を作り直すので、保存していない編集は消えてしまう
@@ -583,6 +602,90 @@ async function render() {
 
   watchEdits(univerAPI, workbook)
   showStatus(images, warnings)
+}
+
+/// 左パネルの上にタブを作り、中身を入れる場所を返す。
+function panelContent(): HTMLElement {
+  panel.replaceChildren()
+
+  const tabs = document.createElement('div')
+  tabs.className = 'panel-tabs'
+  const available: ['folder' | 'history', string][] = []
+  if (state.source.browse) available.push(['folder', 'フォルダ'])
+  if (state.history) available.push(['history', '履歴'])
+  // 見られないタブを選んでいたら、見られるほうに寄せる
+  if (!available.some(([kind]) => kind === state.panelTab) && available[0]) {
+    state.panelTab = available[0][0]
+  }
+
+  for (const [kind, label] of available) {
+    const tab = document.createElement('button')
+    tab.className = `panel-tab${state.panelTab === kind ? ' selected' : ''}`
+    tab.textContent = label
+    tab.addEventListener('click', () => {
+      state.panelTab = kind
+      renderHistoryPanel()
+    })
+    tabs.append(tab)
+  }
+  if (available.length > 1) panel.append(tabs)
+
+  const content = document.createElement('div')
+  content.className = 'panel-content'
+  panel.append(content)
+  return content
+}
+
+/// フォルダの中身を出す。まだ読んでいなければ読みに行く。
+function renderFolderPanel(content: HTMLElement) {
+  if (!state.source.browse) return
+  if (!state.folder) {
+    if (!state.path) {
+      content.append(label('ファイルを開くと、同じフォルダの中身がここに出ます'))
+      return
+    }
+    content.append(label('読み込み中…'))
+    void refreshFolder().catch(showError)
+    return
+  }
+
+  renderFolder(content, state.folder, state.path, {
+    onOpen: file => void openFile(file.path).catch(showError),
+    onDuplicate: file => void duplicateFile(file).catch(showError),
+    onMerge: file => void reviewMerge({
+      path: file.path,
+      original: state.path,
+      label: file.conflictLabel ?? file.name,
+      explicit: true,
+    }).catch(showError),
+    onFolder: path => void refreshFolder(path).catch(showError),
+    onRefresh: () => void refreshFolder(state.folder?.path).catch(showError),
+  })
+}
+
+/// フォルダの中身を読み直す。
+async function refreshFolder(path?: string) {
+  if (!state.source.browse) return
+  const target = path ?? state.folder?.path ?? state.path
+  if (!target) return
+  state.folder = await state.source.browse(target)
+  renderHistoryPanel()
+}
+
+/// 一覧から選ばれたファイルを開く。
+async function openFile(path: string) {
+  if (path === state.path) return
+  if (hasChanges() && !confirm('保存していない編集があります。破棄して別のファイルを開きますか？')) return
+  const opened = await state.source.openPath?.(path)
+  if (opened) await show(opened)
+}
+
+/// 一覧から選ばれたファイルを、履歴ごと複製する。
+async function duplicateFile(file: FileEntry) {
+  if (!state.source.duplicate) return
+  const copy = await state.source.duplicate(file.path)
+  await refreshFolder()
+  note(`${copy} に複製しました`)
 }
 
 /// セルの編集を拾って覚えておく（保存するまでファイルには書かない）。

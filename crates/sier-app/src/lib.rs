@@ -6,10 +6,12 @@
 //! - 版を履歴なしの xlsx として書き出すのが [`export`]
 //! - 共有フォルダへ送る・受け取るのが [`push`] と [`pull`]
 
+mod browse;
 mod error;
 mod model;
 mod share;
 
+pub use browse::{FileEntry, Folder, browse, duplicate, folder_of};
 pub use error::{Error, Result};
 pub use model::{Changes, History, Opened, RevisionInfo, RevisionView, SaveResult, Saved};
 pub use share::{ShareResult, pull, push};

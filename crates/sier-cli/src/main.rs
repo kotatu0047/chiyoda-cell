@@ -6,6 +6,7 @@
 //! sier log    作業.sier                                            # 履歴
 //! sier export 作業.sier test-output/提出用.xlsx                    # 履歴なしの xlsx
 //! sier diff   作業.sier@1 作業.sier@2 --out test-output/diff       # 版どうしの差分
+//! sier ls     .                                                    # フォルダの中身（版の数つき）
 //! sier apply  book.xlsx 編集.json                                   # 画面と同じ形の編集をまとめて反映
 //! sier app    作業.sier --out test-output/app                      # 画面用データ一式
 //! ```
@@ -77,6 +78,12 @@ enum Command {
         value: String,
         #[arg(short, long, default_value = "")]
         message: String,
+    },
+    /// フォルダの中身を一覧する（Explorer メタファの確認用）
+    Ls {
+        /// フォルダ、またはその中のファイル。省略すると今いるフォルダ
+        #[arg(default_value = ".")]
+        target: PathBuf,
     },
     /// 画面と同じ形の編集（JSON）をまとめて反映する
     Apply {
@@ -155,6 +162,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
             value,
             message,
         } => edit(&file, &sheet, &cell, &value, &message),
+        Command::Ls { target } => list(&target),
         Command::Apply {
             file,
             changes,
@@ -171,6 +179,30 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Pull { sier, source } => share(sier_app::pull(&sier, &source)?),
         Command::App { sier, out } => app::write_app_data(&sier, &out),
     }
+}
+
+/// フォルダの中身を一覧する。
+fn list(target: &Path) -> Result<(), Failure> {
+    let folder = sier_app::browse(target)?;
+    println!("{}", folder.path);
+    for file in &folder.files {
+        let detail = match (&file.problem, file.revisions) {
+            (Some(problem), _) => format!("読めません（{problem}）"),
+            (None, Some(revisions)) => format!(
+                "{revisions} 版　{}　{}",
+                file.author.as_deref().unwrap_or(""),
+                file.message.as_deref().unwrap_or("")
+            ),
+            (None, None) => "履歴なし".to_owned(),
+        };
+        let mark = if file.conflict_of.is_some() {
+            "  └ "
+        } else {
+            "  "
+        };
+        println!("{mark}{}　{detail}", file.name);
+    }
+    Ok(())
 }
 
 /// 画面（app）が送るのと同じ形の編集を、そのまま反映する。

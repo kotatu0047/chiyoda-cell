@@ -380,7 +380,12 @@ pub fn default_author() -> String {
 
 /// 現在時刻を `2026-09-12T14:03:21Z` の形にする。
 fn now() -> String {
-    let seconds = std::time::SystemTime::now()
+    format_time(std::time::SystemTime::now())
+}
+
+/// 時刻を `2026-09-12T03:28:19Z` の形にする（UTC）。
+pub fn format_time(time: std::time::SystemTime) -> String {
+    let seconds = time
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));

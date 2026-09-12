@@ -5,6 +5,7 @@
 //! - `revisions.json`: 履歴の一覧
 //! - `view-<版>.json`: その版の表示用データ
 //! - `diff-<親>-<版>.json`: 親の版からの差分
+//! - `folder.json`: 同じフォルダにあるファイルの一覧
 
 use std::path::Path;
 
@@ -41,6 +42,10 @@ pub fn write_app_data(sier: &Path, out: &Path) -> Result<(), Failure> {
             serde_json::to_string(&plan)?,
         )?;
     }
+
+    // 同じフォルダの中身（Explorer メタファの確認用）
+    let folder = sier_app::browse(sier)?;
+    std::fs::write(out.join("folder.json"), serde_json::to_string(&folder)?)?;
 
     std::fs::write(out.join("revisions.json"), serde_json::to_string(&history)?)?;
     println!(

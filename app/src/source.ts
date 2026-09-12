@@ -3,6 +3,7 @@
 
 import type { History, WorkbookDiff } from './diff'
 import type { DrawingEdit } from './drawings'
+import type { Folder } from './folder'
 import type { SheetEdit, WorkbookEdit } from './sheets'
 import type { StructuralEdit } from './structural'
 import type { CellStyle, ViewData } from './view'
@@ -107,6 +108,10 @@ export interface Source {
   openDialog?(): Promise<Opened | null>
   /** 場所を指定して開き直す（デスクトップのみ） */
   openPath?(path: string): Promise<Opened>
+  /** フォルダの中身を一覧する（デスクトップのみ） */
+  browse?(path: string): Promise<Folder>
+  /** ファイルを履歴ごと複製する（デスクトップのみ）。戻り値は複製の場所 */
+  duplicate?(path: string): Promise<string>
   /** 今の版を xlsx として書き出す（デスクトップのみ） */
   exportDialog?(path: string, revision: number): Promise<string | null>
   /** 編集を保存する（デスクトップのみ） */
@@ -168,6 +173,8 @@ async function desktopSource(): Promise<Source> {
     saveEdits: (path, changes, message) => invoke<SaveResult>('save_edits', { path, changes, message }),
     startHistory: xlsx => invoke<Opened>('start_history', { xlsx }),
     history: path => invoke<History>('history', { path }),
+    browse: path => invoke<Folder>('browse_folder', { path }),
+    duplicate: path => invoke<string>('duplicate_file', { path }),
     conflicts: path => invoke<ConflictCopy[]>('conflict_copies', { path }),
     mergePreview: (path, theirs) => invoke<MergePlan>('merge_preview', { path, theirs }),
     mergeCommit: (path, theirs, choices, message) =>
@@ -215,6 +222,10 @@ function fileSource(params: URLSearchParams): Source {
         revision: head.id,
         ...(await this.revision(history.file, head.id)),
       }
+    },
+    // ブラウザでは一覧を見るだけ（複製や開き直しはデスクトップのみ）
+    async browse() {
+      return load<Folder>('folder.json')
     },
     // ブラウザでは取り込みまではできない。表示の確認だけ
     async conflicts() {

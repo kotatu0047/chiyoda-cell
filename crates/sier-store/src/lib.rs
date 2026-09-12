@@ -13,4 +13,4 @@ mod store;
 
 pub use atomic::write_atomic;
 pub use error::{Error, Result};
-pub use store::{Commit, Event, Revision, Store, default_author};
+pub use store::{Commit, Event, Revision, Store, default_author, format_time};

@@ -273,3 +273,133 @@ body {
   color: #777;
   font-size: 14px;
 }
+
+/* 左パネルのタブ（フォルダ／履歴） */
+.panel-tabs {
+  display: flex;
+  border-bottom: 1px solid #ddd;
+  background: #f0f0f0;
+}
+
+.panel-tab {
+  flex: 1;
+  padding: 6px 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: inherit;
+  color: #555;
+  cursor: pointer;
+}
+
+.panel-tab.selected {
+  background: #fafafa;
+  border-bottom-color: #2b7a4b;
+  color: #111;
+  font-weight: bold;
+}
+
+/* フォルダの一覧 */
+.folder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-right: 8px;
+}
+
+.folder-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid #eee;
+}
+
+.file.current {
+  background: #e8f2ec;
+  border-left: 3px solid #2b7a4b;
+  padding-left: 7px;
+}
+
+.file.current .file-name {
+  font-weight: bold;
+}
+
+.file.conflict .file-name::before {
+  content: '└ ';
+  color: #b45309;
+}
+
+.file-badge {
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #fde68a;
+  color: #7c2d12;
+  font-size: 10px;
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.file-note {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  color: #888;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-open {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-name {
+  display: block;
+  color: #111;
+  overflow-wrap: anywhere;
+}
+
+.file-sub {
+  display: block;
+  margin-top: 2px;
+  color: #666;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.file-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.file-action {
+  padding: 2px 6px;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  background: #fff;
+  font: inherit;
+  font-size: 11px;
+  color: #333;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.file-action:hover {
+  background: #f0f0f0;
+}
