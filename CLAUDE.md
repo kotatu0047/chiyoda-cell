@@ -22,6 +22,8 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
   引き込むため使わない。`@univerjs/preset-sheets-core` と `@univerjs/preset-sheets-drawing` を直接使う。
 - **対応形式は xlsx のみ。** 旧形式の `.xls`（BIFF）は対象外。
 - **`samples/private/` は機密**（実案件のファイル）。git 管理外で、コミットしない。
+- 依存を足したら `python3 tools/licenses.py` で `docs/third-party-list.md` を作り直す。
+  判断のまとめは `docs/third-party-licenses.md`。
 
 ### 構成
 
