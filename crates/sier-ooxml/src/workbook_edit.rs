@@ -28,6 +28,11 @@ pub enum WorkbookEdit {
     ReorderSheets {
         names: Vec<String>,
     },
+    /// シートの表示・非表示
+    SetSheetVisible {
+        name: String,
+        visible: bool,
+    },
 }
 
 /// シートの追加・削除などを反映する。戻り値は変更の数。
@@ -38,6 +43,9 @@ pub fn apply_workbook_edits(package: &mut Package, edits: &[WorkbookEdit]) -> Re
             WorkbookEdit::RemoveSheet { name } => remove_sheet(package, name)?,
             WorkbookEdit::RenameSheet { from, to } => rename_sheet(package, from, to)?,
             WorkbookEdit::ReorderSheets { names } => reorder_sheets(package, names)?,
+            WorkbookEdit::SetSheetVisible { name, visible } => {
+                set_sheet_visible(package, name, *visible)?
+            }
         }
     }
     Ok(edits.len())
@@ -173,6 +181,36 @@ fn remove_sheet(package: &mut Package, name: &str) -> Result<()> {
     if let Some(id) = relationship {
         remove_relationship(package, &workbook.part, &id)?;
     }
+    Ok(())
+}
+
+/// シートを隠す・また見えるようにする。
+fn set_sheet_visible(package: &mut Package, name: &str, visible: bool) -> Result<()> {
+    let workbook = Workbook::read(package)?;
+    // 見えるシートが 1 枚も無いブックは Excel が開けない
+    if !visible && !workbook.sheets.iter().any(|s| s.name != name && !s.hidden) {
+        return Err(Error::Malformed {
+            part: workbook.part.clone(),
+            message: "最後に見えているシートは隠せません".into(),
+        });
+    }
+
+    let text = xml::read_text(package, &workbook.part)?;
+    let document = xml::parse(&workbook.part, &text)?;
+    let sheets = child(document.root_element(), "sheets").ok_or_else(|| Error::Malformed {
+        part: workbook.part.clone(),
+        message: "sheets 要素がありません".into(),
+    })?;
+    let entry = children(sheets, "sheet")
+        .find(|s| s.attribute("name") == Some(name))
+        .ok_or_else(|| Error::Malformed {
+            part: workbook.part.clone(),
+            message: format!("シート {name} がありません"),
+        })?;
+
+    let state = (!visible).then(|| "hidden".to_owned());
+    let updated = xml::rewrite_attributes(&text, entry, &[("state", state)]);
+    package.set_part(&workbook.part, updated.into_bytes());
     Ok(())
 }
 

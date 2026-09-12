@@ -223,3 +223,34 @@ fn changes_from_the_screen_are_saved() {
     // 挿入した行に、画面で見えている位置のまま値が入る
     assert_eq!(text_at(&view, "画面一覧", 3, 0).as_deref(), Some("SC-000"));
 }
+
+/// 非表示・ウィンドウ枠の固定・見出しの色も、画面から届く形のまま保存できる。
+#[test]
+fn view_settings_from_the_screen_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let xlsx = copy_sample(dir.path(), "diff-before.xlsx");
+
+    let changes: Changes = serde_json::from_str(
+        r##"{
+            "workbook": [
+                { "kind": "setSheetVisible", "name": "旧仕様", "visible": false }
+            ],
+            "sheets": [
+                { "kind": "hide", "sheet": "画面一覧", "axis": "row", "index": 5, "hidden": true },
+                { "kind": "freeze", "sheet": "画面一覧", "rows": 3, "columns": 1 },
+                { "kind": "tabColor", "sheet": "画面一覧", "color": "#00b050" }
+            ]
+        }"##,
+    )
+    .unwrap();
+
+    sier_app::save_edits(&xlsx, &changes, "").unwrap();
+
+    let view = sier_app::open(&xlsx).unwrap().view;
+    let sheet = &view.sheets[0];
+    assert_eq!(sheet.freeze, Some([3, 1]));
+    assert_eq!(sheet.tab_color.as_deref(), Some("#00b050"));
+    // 隠した行は高さ 0 として届く
+    assert_eq!(sheet.row_heights.get(&5), Some(&0.0));
+    assert!(view.sheets[1].hidden, "シートが隠れていない");
+}

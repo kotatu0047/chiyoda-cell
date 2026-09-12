@@ -1,4 +1,4 @@
-//! シートの設定の編集（セルの結合、行の高さ、列の幅）。
+//! シートの設定の編集（セルの結合、行の高さ・列の幅、非表示、ウィンドウ枠の固定、見出しの色）。
 //!
 //! ここも保持型で、変える部分の XML だけを書き換える。
 
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::references::Axis;
 use crate::units::{max_digit_width, px_to_pt, px_to_width};
 use crate::worksheet::{CellRange, cell_ref, parse_range};
-use crate::xml::{self, attr_u32, child, children};
+use crate::xml::{self, attr_u32, child, children, escape, insert_first_child, rewrite_attributes};
 use crate::{Error, Package, Result, Workbook};
 
 /// シートの設定への 1 つの指示。
@@ -33,6 +33,24 @@ pub enum SheetEdit {
         index: u32,
         size: Option<f64>,
     },
+    /// 行・列の非表示（`hidden` が false なら再表示）
+    Hide {
+        sheet: String,
+        axis: Axis,
+        index: u32,
+        hidden: bool,
+    },
+    /// ウィンドウ枠の固定。固定する行数・列数で、どちらも 0 なら解除
+    Freeze {
+        sheet: String,
+        rows: u32,
+        columns: u32,
+    },
+    /// シート見出しの色（`#rrggbb`、`None` で色なし）
+    TabColor {
+        sheet: String,
+        color: Option<String>,
+    },
 }
 
 impl SheetEdit {
@@ -40,10 +58,16 @@ impl SheetEdit {
         match self {
             SheetEdit::Merge { sheet, .. }
             | SheetEdit::Unmerge { sheet, .. }
-            | SheetEdit::Resize { sheet, .. } => sheet,
+            | SheetEdit::Resize { sheet, .. }
+            | SheetEdit::Hide { sheet, .. }
+            | SheetEdit::Freeze { sheet, .. }
+            | SheetEdit::TabColor { sheet, .. } => sheet,
         }
     }
 }
+
+/// 属性の書き換え指示（`None` は消す）。
+type Updates<'a> = &'a [(&'a str, Option<String>)];
 
 /// シートの設定の変更を反映する。戻り値は変更の数。
 pub fn apply_sheet_edits(package: &mut Package, edits: &[SheetEdit]) -> Result<usize> {
@@ -86,9 +110,41 @@ fn apply_one(part: &str, text: &str, edit: &SheetEdit, digit_width: f64) -> Resu
         SheetEdit::Resize {
             axis, index, size, ..
         } => match axis {
-            Axis::Row => resize_row(part, text, *index, *size),
-            Axis::Column => resize_column(part, text, *index, *size, digit_width),
+            Axis::Row => {
+                let height = size.map(|px| round(px_to_pt(px)).to_string());
+                let custom = height.as_ref().map(|_| "1".to_owned());
+                update_row(
+                    part,
+                    text,
+                    *index,
+                    &[("ht", height), ("customHeight", custom)],
+                )
+            }
+            Axis::Column => {
+                let width = size.map(|px| round(px_to_width(px, digit_width)).to_string());
+                let custom = width.as_ref().map(|_| "1".to_owned());
+                update_column(
+                    part,
+                    text,
+                    *index,
+                    &[("width", width), ("customWidth", custom)],
+                )
+            }
         },
+        SheetEdit::Hide {
+            axis,
+            index,
+            hidden,
+            ..
+        } => {
+            let value = hidden.then(|| "1".to_owned());
+            match axis {
+                Axis::Row => update_row(part, text, *index, &[("hidden", value)]),
+                Axis::Column => update_column(part, text, *index, &[("hidden", value)]),
+            }
+        }
+        SheetEdit::Freeze { rows, columns, .. } => freeze(part, text, *rows, *columns),
+        SheetEdit::TabColor { color, .. } => tab_color(part, text, color.as_deref()),
     }
 }
 
@@ -102,7 +158,7 @@ fn merge(part: &str, text: &str, range: &str) -> Result<String> {
     let Some(merges) = child(root, "mergeCells") else {
         // まだ 1 つも無いので、正しい位置に作る
         let list = format!(r#"<mergeCells count="1">{entry}</mergeCells>"#);
-        let at = insert_position(root, text, MERGE_CELLS_FOLLOWERS);
+        let at = insert_position(root, text, "mergeCells");
         let mut out = text.to_owned();
         out.insert_str(at, &list);
         return Ok(out);
@@ -146,7 +202,8 @@ fn unmerge(part: &str, text: &str, range: &str) -> Result<String> {
     Ok(set_count(&out, merges, count))
 }
 
-fn resize_row(part: &str, text: &str, index: u32, size: Option<f64>) -> Result<String> {
+/// 1 つの行の属性を書き換える（無ければ作る）。
+fn update_row(part: &str, text: &str, index: u32, updates: Updates) -> Result<String> {
     let document = xml::parse(part, text)?;
     let root = document.root_element();
     let data = child(root, "sheetData").ok_or_else(|| Error::Malformed {
@@ -154,132 +211,236 @@ fn resize_row(part: &str, text: &str, index: u32, size: Option<f64>) -> Result<S
         message: "sheetData がありません".into(),
     })?;
 
-    let attributes = match size {
-        Some(px) => format!(r#" ht="{}" customHeight="1""#, round(px_to_pt(px))),
-        None => String::new(),
-    };
-
-    let row = children(data, "row").find(|r| attr_u32(*r, "r") == Some(index + 1));
-    let mut out = text.to_owned();
-    match row {
-        Some(row) => {
-            // 開始タグを作り直す（中身はそのまま）
-            let start = row.range().start;
-            let open_end = text[start..]
-                .find('>')
-                .map(|i| start + i + 1)
-                .unwrap_or(row.range().end);
-            let others: String = row
-                .attributes()
-                .filter(|a| !matches!(a.name(), "ht" | "customHeight"))
-                .map(|a| format!(r#" {}="{}""#, a.name(), escape(a.value())))
-                .collect();
-            let empty = row.children().next().is_none();
-            let tag = format!("<row{others}{attributes}{}>", if empty { "/" } else { "" });
-            out.replace_range(start..open_end, &tag);
-        }
-        None => {
-            let new_row = format!(r#"<row r="{}"{attributes}/>"#, index + 1);
-            let next =
-                children(data, "row").find(|r| attr_u32(*r, "r").is_some_and(|r| r > index + 1));
-            let at = match next {
-                Some(next) => next.range().start,
-                None => data.range().end - "</sheetData>".len(),
-            };
-            // 中身の無い `<sheetData/>` のときは作り直す
-            if data.children().next().is_none() {
-                out.replace_range(data.range(), &format!("<sheetData>{new_row}</sheetData>"));
-            } else {
-                out.insert_str(at, &new_row);
-            }
-        }
+    if let Some(row) = children(data, "row").find(|r| attr_u32(*r, "r") == Some(index + 1)) {
+        return Ok(rewrite_attributes(text, row, updates));
     }
+
+    let attributes = added_attributes(updates);
+    if attributes.is_empty() {
+        return Ok(text.to_owned()); // 消すだけなら、行が無い時点で済んでいる
+    }
+    let new_row = format!(r#"<row r="{}"{attributes}/>"#, index + 1);
+
+    let mut out = text.to_owned();
+    if data.children().next().is_none() {
+        // 中身の無い `<sheetData/>` のときは作り直す
+        out.replace_range(data.range(), &format!("<sheetData>{new_row}</sheetData>"));
+        return Ok(out);
+    }
+    let next = children(data, "row").find(|r| attr_u32(*r, "r").is_some_and(|r| r > index + 1));
+    let at = next.map_or(data.range().end - "</sheetData>".len(), |r| r.range().start);
+    out.insert_str(at, &new_row);
     Ok(out)
 }
 
-fn resize_column(
-    part: &str,
-    text: &str,
-    index: u32,
-    size: Option<f64>,
-    digit_width: f64,
-) -> Result<String> {
+/// 1 つの列の属性を書き換える（範囲が重なっている指定は分割する）。
+fn update_column(part: &str, text: &str, index: u32, updates: Updates) -> Result<String> {
     let document = xml::parse(part, text)?;
     let root = document.root_element();
     let number = index + 1;
 
-    let entry = match size {
-        Some(px) => format!(
-            r#"<col min="{number}" max="{number}" width="{}" customWidth="1"/>"#,
-            round(px_to_width(px, digit_width))
-        ),
-        None => String::new(),
-    };
-
     let Some(cols) = child(root, "cols") else {
-        if entry.is_empty() {
+        let attributes = added_attributes(updates);
+        if attributes.is_empty() {
             return Ok(text.to_owned());
         }
-        let list = format!("<cols>{entry}</cols>");
-        // cols は sheetData の直前に置く
-        let at = child(root, "sheetData").map_or_else(
-            || insert_position(root, text, MERGE_CELLS_FOLLOWERS),
-            |data| data.range().start,
-        );
+        let list = format!(r#"<cols><col min="{number}" max="{number}"{attributes}/></cols>"#);
         let mut out = text.to_owned();
-        out.insert_str(at, &list);
+        out.insert_str(insert_position(root, text, "cols"), &list);
         return Ok(out);
     };
 
-    // その列だけを取り出すため、重なっている指定を分割する
-    let mut out = text.to_owned();
-    let mut replacements: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    // 並び順を保つため、`<cols>` の中身を組み立て直す
+    let mut content = String::new();
     let mut placed = false;
     for col in children(cols, "col") {
         let (Some(min), Some(max)) = (attr_u32(col, "min"), attr_u32(col, "max")) else {
+            content.push_str(source_of(col));
             continue;
         };
+        if !placed && min > number {
+            content.push_str(&new_column(number, updates));
+            placed = true;
+        }
         if number < min || number > max {
+            content.push_str(source_of(col));
             continue;
         }
-        let mut pieces = String::new();
         if min < number {
-            pieces.push_str(&with_range(col, min, number - 1));
+            content.push_str(&column_with(col, min, number - 1, &[]));
         }
-        pieces.push_str(&entry);
+        content.push_str(&column_with(col, number, number, updates));
         placed = true;
         if max > number {
-            pieces.push_str(&with_range(col, number + 1, max));
+            content.push_str(&column_with(col, number + 1, max, &[]));
         }
-        replacements.push((col.range(), pieces));
+    }
+    if !placed {
+        content.push_str(&new_column(number, updates));
     }
 
-    if !placed && !entry.is_empty() {
-        // どの指定にも入っていないので、列番号の順に差し込む
-        let next = children(cols, "col").find(|c| attr_u32(*c, "min").is_some_and(|m| m > number));
-        let at = next.map_or(cols.range().end - "</cols>".len(), |c| c.range().start);
-        replacements.push((at..at, entry));
-    }
-
-    replacements.sort_by_key(|(range, _)| range.start);
-    for (range, replacement) in replacements.into_iter().rev() {
-        out.replace_range(range, &replacement);
-    }
+    let mut out = text.to_owned();
+    let replacement = if content.is_empty() {
+        String::new() // 指定が 1 つも残らないなら、入れ物ごと消す
+    } else {
+        format!("<cols>{content}</cols>")
+    };
+    out.replace_range(cols.range(), &replacement);
     Ok(out)
 }
 
-/// もとの `<col>` の設定を保ったまま、範囲だけ変えたもの。
-fn with_range(col: Node, min: u32, max: u32) -> String {
-    let attributes: String = col
-        .attributes()
-        .filter(|a| !matches!(a.name(), "min" | "max"))
-        .map(|a| format!(r#" {}="{}""#, a.name(), escape(a.value())))
-        .collect();
+/// もとの `<col>` の設定を保ったまま、範囲と属性を変えたもの。
+///
+/// `min` と `max` しか残らないときは、意味が無いので空文字を返す。
+fn column_with(col: Node, min: u32, max: u32, updates: Updates) -> String {
+    let mut attributes = String::new();
+    for attribute in col.attributes() {
+        if matches!(attribute.name(), "min" | "max")
+            || updates.iter().any(|(name, _)| *name == attribute.name())
+        {
+            continue;
+        }
+        attributes.push_str(&format!(
+            r#" {}="{}""#,
+            attribute.name(),
+            escape(attribute.value())
+        ));
+    }
+    attributes.push_str(&added_attributes(updates));
+    if attributes.is_empty() {
+        return String::new();
+    }
     format!(r#"<col min="{min}" max="{max}"{attributes}/>"#)
 }
 
-/// `mergeCells` より後ろに来る要素（この直前に差し込む）。
-const MERGE_CELLS_FOLLOWERS: &[&str] = &[
+fn new_column(number: u32, updates: Updates) -> String {
+    let attributes = added_attributes(updates);
+    if attributes.is_empty() {
+        return String::new();
+    }
+    format!(r#"<col min="{number}" max="{number}"{attributes}/>"#)
+}
+
+/// 書き換え指示のうち、実際に書き足すもの。
+fn added_attributes(updates: Updates) -> String {
+    updates
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .as_ref()
+                .map(|value| format!(r#" {name}="{}""#, escape(value)))
+        })
+        .collect()
+}
+
+/// ウィンドウ枠を固定する（どちらも 0 なら解除）。
+fn freeze(part: &str, text: &str, rows: u32, columns: u32) -> Result<String> {
+    let document = xml::parse(part, text)?;
+    let root = document.root_element();
+
+    let pane = if rows == 0 && columns == 0 {
+        String::new()
+    } else {
+        let mut attributes = String::new();
+        if columns > 0 {
+            attributes.push_str(&format!(r#" xSplit="{columns}""#));
+        }
+        if rows > 0 {
+            attributes.push_str(&format!(r#" ySplit="{rows}""#));
+        }
+        // 固定した線の右下（列だけ・行だけのときは、その反対側）が動く枠になる
+        let active = match (columns > 0, rows > 0) {
+            (true, true) => "bottomRight",
+            (true, false) => "topRight",
+            _ => "bottomLeft",
+        };
+        format!(
+            r#"<pane{attributes} topLeftCell="{}" activePane="{active}" state="frozen"/>"#,
+            cell_ref(rows, columns)
+        )
+    };
+
+    let Some(view) = child(root, "sheetViews").and_then(|views| child(views, "sheetView")) else {
+        if pane.is_empty() {
+            return Ok(text.to_owned());
+        }
+        return Ok(match child(root, "sheetViews") {
+            Some(views) => insert_first_child(
+                text,
+                views,
+                &format!(r#"<sheetView workbookViewId="0">{pane}</sheetView>"#),
+            ),
+            None => {
+                let mut out = text.to_owned();
+                let list = format!(
+                    r#"<sheetViews><sheetView workbookViewId="0">{pane}</sheetView></sheetViews>"#
+                );
+                out.insert_str(insert_position(root, text, "sheetViews"), &list);
+                out
+            }
+        });
+    };
+
+    match child(view, "pane") {
+        Some(existing) => {
+            let mut out = text.to_owned();
+            out.replace_range(existing.range(), &pane);
+            Ok(out)
+        }
+        // `<pane>` は `<sheetView>` の最初の子でなければならない
+        None if !pane.is_empty() => Ok(insert_first_child(text, view, &pane)),
+        None => Ok(text.to_owned()),
+    }
+}
+
+/// シート見出しの色を変える。
+fn tab_color(part: &str, text: &str, color: Option<&str>) -> Result<String> {
+    let document = xml::parse(part, text)?;
+    let root = document.root_element();
+    // 色は不透明度つきの 8 桁（先頭の FF は「不透明」）
+    let element = color.map_or_else(String::new, |color| {
+        format!(r#"<tabColor rgb="FF{}"/>"#, rgb(color))
+    });
+
+    let Some(properties) = child(root, "sheetPr") else {
+        if element.is_empty() {
+            return Ok(text.to_owned());
+        }
+        let mut out = text.to_owned();
+        let at = insert_position(root, text, "sheetPr");
+        out.insert_str(at, &format!("<sheetPr>{element}</sheetPr>"));
+        return Ok(out);
+    };
+
+    match child(properties, "tabColor") {
+        Some(existing) => {
+            let mut out = text.to_owned();
+            out.replace_range(existing.range(), &element);
+            Ok(out)
+        }
+        // `<tabColor>` は `<sheetPr>` の最初の子
+        None if !element.is_empty() => Ok(insert_first_child(text, properties, &element)),
+        None => Ok(text.to_owned()),
+    }
+}
+
+/// `<worksheet>` の子要素の決まった並び順（この順に出てこないと Excel が開けない）。
+const WORKSHEET_ORDER: &[&str] = &[
+    "sheetPr",
+    "dimension",
+    "sheetViews",
+    "sheetFormatPr",
+    "cols",
+    "sheetData",
+    "sheetCalcPr",
+    "sheetProtection",
+    "protectedRanges",
+    "scenarios",
+    "autoFilter",
+    "sortState",
+    "dataConsolidate",
+    "customSheetViews",
+    "mergeCells",
     "phoneticPr",
     "conditionalFormatting",
     "dataValidations",
@@ -293,15 +454,26 @@ const MERGE_CELLS_FOLLOWERS: &[&str] = &[
     "customProperties",
     "cellWatches",
     "ignoredErrors",
+    "smartTags",
     "drawing",
     "legacyDrawing",
+    "legacyDrawingHF",
+    "drawingHF",
+    "picture",
+    "oleObjects",
+    "controls",
+    "webPublishItems",
     "tableParts",
     "extLst",
 ];
 
-/// XML の決まった並び順を守って差し込める位置を探す。
-fn insert_position(root: Node, text: &str, followers: &[&str]) -> usize {
-    for name in followers {
+/// `element` を差し込んでよい位置（並び順で次に来る要素の手前）。
+fn insert_position(root: Node, text: &str, element: &str) -> usize {
+    let index = WORKSHEET_ORDER
+        .iter()
+        .position(|name| *name == element)
+        .unwrap_or(0);
+    for name in &WORKSHEET_ORDER[index + 1..] {
         if let Some(node) = child(root, name) {
             return node.range().start;
         }
@@ -337,14 +509,18 @@ fn normalize_range(range: &str) -> Result<String> {
     ))
 }
 
+/// もとの XML のその部分の文字列。
+fn source_of<'a>(node: Node<'a, 'a>) -> &'a str {
+    let range = node.range();
+    &node.document().input_text()[range]
+}
+
+/// `#rrggbb` → `RRGGBB`
+fn rgb(color: &str) -> String {
+    color.trim_start_matches('#').to_uppercase()
+}
+
 /// 小数点以下を程よく丸める（XML を読みやすくするため）。
 fn round(value: f64) -> f64 {
     (value * 10_000.0).round() / 10_000.0
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }

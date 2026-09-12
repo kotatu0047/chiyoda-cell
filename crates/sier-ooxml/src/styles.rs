@@ -234,6 +234,11 @@ fn parse_argb(value: &str) -> Option<(u8, u8, u8)> {
     Some(((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
+/// `<color>` や `<tabColor>` のような色の要素を読む。
+pub fn parse_cell_color(node: Node) -> Option<CellColor> {
+    parse_color(node)
+}
+
 fn parse_color(node: Node) -> Option<CellColor> {
     let base = if attr_bool(node, "auto") == Some(true) {
         CellColorBase::Auto

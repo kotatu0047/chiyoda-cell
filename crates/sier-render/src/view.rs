@@ -132,6 +132,12 @@ pub struct SheetView {
     pub cells: Vec<CellView>,
     /// [先頭行, 先頭列, 最終行, 最終列]（0 始まり、両端を含む）
     pub merges: Vec<[u32; 4]>,
+    /// ウィンドウ枠の固定（[固定する行数, 固定する列数]）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freeze: Option<[u32; 2]>,
+    /// シート見出しの色（`#rrggbb`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<String>,
     pub images: Vec<ImageView>,
     /// 表示できなかったものの一覧（ユーザーへの警告用）
     pub warnings: Vec<String>,
@@ -247,6 +253,12 @@ pub fn build_view(package: &Package) -> Result<View> {
                 .flat_map(|(cols, s)| cols.map(move |c| (c, s)))
                 .collect(),
             row_styles: sheet.row_styles.iter().copied().collect(),
+            freeze: sheet.freeze.map(|f| [f.rows, f.columns]),
+            tab_color: sheet
+                .tab_color
+                .as_ref()
+                .and_then(|c| workbook.styles.resolve_color(c, &workbook.theme))
+                .map(|c| c.hex()),
             cells,
             merges: sheet
                 .merges

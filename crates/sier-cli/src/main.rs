@@ -6,6 +6,7 @@
 //! sier log    作業.sier                                            # 履歴
 //! sier export 作業.sier test-output/提出用.xlsx                    # 履歴なしの xlsx
 //! sier diff   作業.sier@1 作業.sier@2 --out test-output/diff       # 版どうしの差分
+//! sier apply  book.xlsx 編集.json                                   # 画面と同じ形の編集をまとめて反映
 //! sier app    作業.sier --out test-output/app                      # 画面用データ一式
 //! ```
 
@@ -77,6 +78,15 @@ enum Command {
         #[arg(short, long, default_value = "")]
         message: String,
     },
+    /// 画面と同じ形の編集（JSON）をまとめて反映する
+    Apply {
+        /// `作業.sier` か `book.xlsx`
+        file: PathBuf,
+        /// 編集を書いた JSON ファイル（`-` で標準入力）
+        changes: String,
+        #[arg(short, long, default_value = "")]
+        message: String,
+    },
     /// 競合コピーを取り込む（同時に編集されたものを突き合わせる）
     Merge {
         /// 自分の `.sier`
@@ -145,6 +155,11 @@ fn run(cli: Cli) -> Result<(), Failure> {
             value,
             message,
         } => edit(&file, &sheet, &cell, &value, &message),
+        Command::Apply {
+            file,
+            changes,
+            message,
+        } => apply(&file, &changes, &message),
         Command::Merge {
             sier,
             theirs,
@@ -156,6 +171,30 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Pull { sier, source } => share(sier_app::pull(&sier, &source)?),
         Command::App { sier, out } => app::write_app_data(&sier, &out),
     }
+}
+
+/// 画面（app）が送るのと同じ形の編集を、そのまま反映する。
+///
+/// 画面を動かさずに確かめたいときや、決まった手順を自動で流したいときに使う。
+fn apply(file: &Path, changes: &str, message: &str) -> Result<(), Failure> {
+    let text = if changes == "-" {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        std::fs::read_to_string(changes)?
+    };
+    let changes: sier_app::Changes = serde_json::from_str(&text)?;
+    let result = sier_app::save_edits(file, &changes, message)?;
+    match result.revision {
+        Some(revision) => println!(
+            "{} 件の編集を反映し、リビジョン {} として保存しました",
+            result.edited_cells, revision.id
+        ),
+        None => println!(
+            "{} 件の編集を反映し、{} に保存しました",
+            result.edited_cells, result.path
+        ),
+    }
+    Ok(())
 }
 
 fn view(input: &str, out: &Path) -> Result<(), Failure> {

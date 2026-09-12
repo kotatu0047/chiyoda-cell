@@ -5,6 +5,7 @@
 use roxmltree::Node;
 
 use crate::rels::Relationships;
+use crate::styles::{CellColor, parse_cell_color};
 use crate::workbook::{SheetRef, rich_text};
 use crate::xml::{self, NS_R, attr_bool, attr_f64, attr_u32, child, children};
 use crate::{Package, Result};
@@ -24,8 +25,19 @@ pub struct Worksheet {
     pub row_styles: Vec<(u32, u32)>,
     pub cells: Vec<Cell>,
     pub merges: Vec<CellRange>,
+    /// ウィンドウ枠の固定（固定する行数・列数）
+    pub freeze: Option<Freeze>,
+    /// シート見出しの色
+    pub tab_color: Option<CellColor>,
     /// 図形・画像のパーツ名
     pub drawing: Option<String>,
+}
+
+/// ウィンドウ枠の固定。左上の、動かない部分の大きさ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Freeze {
+    pub rows: u32,
+    pub columns: u32,
 }
 
 /// 同じ幅が指定された列の範囲（0 始まり、両端を含む）。
@@ -130,6 +142,17 @@ impl Worksheet {
             })
             .unwrap_or_default();
 
+        // ウィンドウ枠の固定（分割しただけの `split` は、固定ではないので読まない）
+        let freeze = xml::path(root, &["sheetViews", "sheetView", "pane"])
+            .filter(|pane| pane.attribute("state").is_some_and(|s| s != "split"))
+            .map(|pane| Freeze {
+                rows: attr_u32(pane, "ySplit").unwrap_or(0),
+                columns: attr_u32(pane, "xSplit").unwrap_or(0),
+            })
+            .filter(|freeze| freeze.rows > 0 || freeze.columns > 0);
+
+        let tab_color = xml::path(root, &["sheetPr", "tabColor"]).and_then(parse_cell_color);
+
         let drawing = match child(root, "drawing").and_then(|d| d.attribute((NS_R, "id"))) {
             Some(id) => Relationships::read(package, part)?
                 .by_id(id)
@@ -150,6 +173,8 @@ impl Worksheet {
             row_styles,
             cells,
             merges,
+            freeze,
+            tab_color,
             drawing,
         })
     }

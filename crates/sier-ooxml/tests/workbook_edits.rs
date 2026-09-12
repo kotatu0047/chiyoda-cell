@@ -169,3 +169,60 @@ fn reordering_sheets() {
         vec!["旧仕様", "画面一覧"]
     );
 }
+
+#[test]
+fn hiding_and_showing_a_sheet() {
+    let mut package = sample("diff-before");
+    apply_workbook_edits(
+        &mut package,
+        &[WorkbookEdit::SetSheetVisible {
+            name: "旧仕様".into(),
+            visible: false,
+        }],
+    )
+    .unwrap();
+
+    let reopened = round_trip(&package);
+    let workbook = Workbook::read(&reopened).unwrap();
+    assert!(
+        workbook
+            .sheets
+            .iter()
+            .find(|s| s.name == "旧仕様")
+            .unwrap()
+            .hidden
+    );
+    // 隠しても、中身はそのまま残っている
+    assert!(reopened.contains("xl/worksheets/sheet2.xml"));
+
+    apply_workbook_edits(
+        &mut package,
+        &[WorkbookEdit::SetSheetVisible {
+            name: "旧仕様".into(),
+            visible: true,
+        }],
+    )
+    .unwrap();
+    let workbook = Workbook::read(&round_trip(&package)).unwrap();
+    assert!(
+        !workbook
+            .sheets
+            .iter()
+            .find(|s| s.name == "旧仕様")
+            .unwrap()
+            .hidden
+    );
+}
+
+#[test]
+fn hiding_the_last_visible_sheet_fails() {
+    let mut package = sample("styles-demo");
+    let result = apply_workbook_edits(
+        &mut package,
+        &[WorkbookEdit::SetSheetVisible {
+            name: "改訂履歴".into(),
+            visible: false,
+        }],
+    );
+    assert!(result.is_err());
+}

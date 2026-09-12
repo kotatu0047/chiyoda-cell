@@ -5,11 +5,14 @@
 
 import type { StructuralEdit } from './structural'
 
-/** セルの結合、行の高さ・列の幅（Rust 側の SheetEdit と同じ形） */
+/** セルの結合、行の高さ・列の幅など（Rust 側の SheetEdit と同じ形） */
 export type SheetEdit =
   | { kind: 'merge', sheet: string, range: string }
   | { kind: 'unmerge', sheet: string, range: string }
   | { kind: 'resize', sheet: string, axis: 'row' | 'column', index: number, size: number | null }
+  | { kind: 'hide', sheet: string, axis: 'row' | 'column', index: number, hidden: boolean }
+  | { kind: 'freeze', sheet: string, rows: number, columns: number }
+  | { kind: 'tabColor', sheet: string, color: string | null }
 
 /** シートの追加・削除・名前の変更・並べ替え（Rust 側の WorkbookEdit と同じ形） */
 export type WorkbookEdit =
@@ -17,6 +20,7 @@ export type WorkbookEdit =
   | { kind: 'removeSheet', name: string }
   | { kind: 'renameSheet', from: string, to: string }
   | { kind: 'reorderSheets', names: string[] }
+  | { kind: 'setSheetVisible', name: string, visible: boolean }
 
 interface Range {
   startRow: number
@@ -64,6 +68,10 @@ export function toSheetChange(
     colWidth?: number | Record<string, number | null>
     name?: string
     subUnitName?: string
+    color?: string | { rgb?: string }
+    hidden?: number
+    ySplit?: number
+    xSplit?: number
     index?: number
     sheet?: { id?: string, name?: string }
     fromOrder?: number
@@ -89,6 +97,38 @@ export function toSheetChange(
     case 'sheet.mutation.set-worksheet-col-width':
       if (!sheet || !value.ranges) return null
       return { sheets: resizes(sheet, 'column', value.ranges, value.colWidth), workbook: [] }
+
+    case 'sheet.mutation.set-row-hidden':
+    case 'sheet.mutation.set-row-visible':
+    case 'sheet.mutation.set-col-hidden':
+    case 'sheet.mutation.set-col-visible': {
+      if (!sheet || !value.ranges) return null
+      const axis = id.includes('-row-') ? 'row' : 'column'
+      const hidden = id.endsWith('-hidden')
+      return { sheets: hides(sheet, axis, value.ranges, hidden), workbook: [] }
+    }
+
+    case 'sheet.mutation.set-frozen': {
+      if (!sheet) return null
+      // Univer は固定しないとき -1 を使う
+      const rows = Math.max(value.ySplit ?? 0, 0)
+      const columns = Math.max(value.xSplit ?? 0, 0)
+      return { sheets: [{ kind: 'freeze', sheet, rows, columns }], workbook: [] }
+    }
+
+    case 'sheet.mutation.set-tab-color': {
+      if (!sheet) return null
+      const color = typeof value.color === 'string' ? value.color : value.color?.rgb
+      return { sheets: [{ kind: 'tabColor', sheet, color: color || null }], workbook: [] }
+    }
+
+    case 'sheet.mutation.set-worksheet-hidden': {
+      if (!sheet) return null
+      return {
+        sheets: [],
+        workbook: [{ kind: 'setSheetVisible', name: sheet, visible: !value.hidden }],
+      }
+    }
 
     case 'sheet.mutation.insert-sheet': {
       const added = value.sheet
@@ -128,6 +168,32 @@ export function toSheetChange(
   }
 }
 
+/** 範囲ごとの非表示を、1 行（1 列）ずつの指示に分ける */
+function hides(
+  sheet: string,
+  axis: 'row' | 'column',
+  ranges: Range[],
+  hidden: boolean,
+): SheetEdit[] {
+  const edits: SheetEdit[] = []
+  for (const index of indexes(axis, ranges)) {
+    edits.push({ kind: 'hide', sheet, axis, index, hidden })
+  }
+  return edits
+}
+
+/** 範囲が指している行（列）の番号 */
+function indexes(axis: 'row' | 'column', ranges: Range[]): number[] {
+  const result: number[] = []
+  for (const range of ranges) {
+    const [first, last] = axis === 'row'
+      ? [range.startRow, range.endRow]
+      : [range.startColumn, range.endColumn]
+    for (let index = first; index <= last; index++) result.push(index)
+  }
+  return result
+}
+
 /** 範囲ごとの大きさの指定を、1 行（1 列）ずつの指示に分ける */
 function resizes(
   sheet: string,
@@ -136,15 +202,10 @@ function resizes(
   size: number | Record<string, number | null> | undefined,
 ): SheetEdit[] {
   const edits: SheetEdit[] = []
-  for (const range of ranges) {
-    const [first, last] = axis === 'row'
-      ? [range.startRow, range.endRow]
-      : [range.startColumn, range.endColumn]
-    for (let index = first; index <= last; index++) {
-      // 数のときは範囲ぜんぶが同じ大きさ、表のときは 1 つずつ指定されている
-      const value = typeof size === 'number' ? size : size?.[String(index)]
-      edits.push({ kind: 'resize', sheet, axis, index, size: value ?? null })
-    }
+  for (const index of indexes(axis, ranges)) {
+    // 数のときは範囲ぜんぶが同じ大きさ、表のときは 1 つずつ指定されている
+    const value = typeof size === 'number' ? size : size?.[String(index)]
+    edits.push({ kind: 'resize', sheet, axis, index, size: value ?? null })
   }
   return edits
 }
@@ -178,7 +239,8 @@ function shiftEdit(
   count: number,
   insert: boolean,
 ): SheetEdit | null {
-  if (edit.kind === 'resize') {
+  if (edit.kind === 'freeze' || edit.kind === 'tabColor') return edit
+  if (edit.kind === 'resize' || edit.kind === 'hide') {
     if (edit.axis !== axis) return edit
     const index = shiftIndex(edit.index, at, count, insert)
     return index === null ? null : { ...edit, index }
@@ -207,9 +269,16 @@ function shiftIndex(index: number, at: number, count: number, insert: boolean): 
 
 /** 同じ場所への指示は 1 つにまとめる（何度もつまんで動かしたときのため） */
 export function keyOf(edit: SheetEdit): string {
-  return edit.kind === 'resize'
-    ? `resize,${edit.sheet},${edit.axis},${edit.index}`
-    : `merge,${edit.sheet},${edit.range}`
+  switch (edit.kind) {
+    case 'resize':
+    case 'hide':
+      return `${edit.kind},${edit.sheet},${edit.axis},${edit.index}`
+    case 'freeze':
+    case 'tabColor':
+      return `${edit.kind},${edit.sheet}`
+    default:
+      return `merge,${edit.sheet},${edit.range}`
+  }
 }
 
 /** `{startRow:0,...}` → `A1:C3` */

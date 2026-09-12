@@ -135,3 +135,75 @@ test('27 列目より先も正しい列名になる', () => {
   )
   assert.deepEqual(change?.sheets, [{ kind: 'merge', sheet: '画面一覧', range: 'AA1:AB1' }])
 })
+
+test('行の非表示と再表示', () => {
+  const ranges = [{ startRow: 4, endRow: 5, startColumn: 0, endColumn: 0 }]
+  const hidden = toSheetChange('sheet.mutation.set-row-hidden', { subUnitId: 'sheet-0', ranges }, names())
+  assert.deepEqual(hidden?.sheets, [
+    { kind: 'hide', sheet: '画面一覧', axis: 'row', index: 4, hidden: true },
+    { kind: 'hide', sheet: '画面一覧', axis: 'row', index: 5, hidden: true },
+  ])
+
+  const shown = toSheetChange('sheet.mutation.set-col-visible', {
+    subUnitId: 'sheet-0',
+    ranges: [{ startRow: 0, endRow: 0, startColumn: 2, endColumn: 2 }],
+  }, names())
+  assert.deepEqual(shown?.sheets, [
+    { kind: 'hide', sheet: '画面一覧', axis: 'column', index: 2, hidden: false },
+  ])
+})
+
+test('ウィンドウ枠の固定（解除は 0 行 0 列）', () => {
+  const frozen = toSheetChange(
+    'sheet.mutation.set-frozen',
+    { subUnitId: 'sheet-0', startRow: 2, startColumn: 1, ySplit: 2, xSplit: 1 },
+    names(),
+  )
+  assert.deepEqual(frozen?.sheets, [{ kind: 'freeze', sheet: '画面一覧', rows: 2, columns: 1 }])
+
+  const cancelled = toSheetChange(
+    'sheet.mutation.set-frozen',
+    { subUnitId: 'sheet-0', startRow: -1, startColumn: -1, ySplit: -1, xSplit: -1 },
+    names(),
+  )
+  assert.deepEqual(cancelled?.sheets, [{ kind: 'freeze', sheet: '画面一覧', rows: 0, columns: 0 }])
+})
+
+test('シート見出しの色', () => {
+  const coloured = toSheetChange(
+    'sheet.mutation.set-tab-color',
+    { subUnitId: 'sheet-0', color: '#ff0000' },
+    names(),
+  )
+  assert.deepEqual(coloured?.sheets, [{ kind: 'tabColor', sheet: '画面一覧', color: '#ff0000' }])
+
+  const cleared = toSheetChange('sheet.mutation.set-tab-color', { subUnitId: 'sheet-0', color: '' }, names())
+  assert.deepEqual(cleared?.sheets, [{ kind: 'tabColor', sheet: '画面一覧', color: null }])
+})
+
+test('シートの非表示', () => {
+  const change = toSheetChange(
+    'sheet.mutation.set-worksheet-hidden',
+    { subUnitId: 'sheet-1', hidden: 1 },
+    names(),
+  )
+  assert.deepEqual(change?.workbook, [{ kind: 'setSheetVisible', name: '旧仕様', visible: false }])
+})
+
+test('枠の固定や見出しの色は、行の増減でずれない', () => {
+  const edits = new Map<string, SheetEdit>()
+  for (const edit of [
+    { kind: 'freeze', sheet: '画面一覧', rows: 2, columns: 0 },
+    { kind: 'hide', sheet: '画面一覧', axis: 'row', index: 6, hidden: true },
+  ] as SheetEdit[]) edits.set(keyOf(edit), edit)
+
+  shiftPendingSheetEdits(edits, {
+    sheet: '画面一覧',
+    shift: { axis: 'row', at: 2, count: 1, insert: true },
+  })
+
+  assert.deepEqual([...edits.values()], [
+    { kind: 'freeze', sheet: '画面一覧', rows: 2, columns: 0 },
+    { kind: 'hide', sheet: '画面一覧', axis: 'row', index: 7, hidden: true },
+  ])
+})

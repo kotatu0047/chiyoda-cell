@@ -110,5 +110,17 @@ function toWorksheetData(
       endRow,
       endColumn,
     })),
+    // ウィンドウ枠の固定（動かない部分の行数・列数と、動く部分の左上）
+    ...(sheet.freeze
+      ? {
+          freeze: {
+            ySplit: sheet.freeze[0],
+            xSplit: sheet.freeze[1],
+            startRow: sheet.freeze[0],
+            startColumn: sheet.freeze[1],
+          },
+        }
+      : {}),
+    ...(sheet.tabColor ? { tabColor: sheet.tabColor } : {}),
   }
 }

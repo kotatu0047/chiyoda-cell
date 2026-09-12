@@ -82,3 +82,72 @@ pub(crate) fn text_content(node: Node) -> String {
         .filter_map(|n| n.text())
         .collect()
 }
+
+/// 開始タグの属性だけを書き換える（`None` は削除、無い名前は末尾に追加）。
+///
+/// 保持型の書き換えなので、ほかの属性は並びも値もそのまま残す。
+pub(crate) fn rewrite_attributes(
+    text: &str,
+    node: Node,
+    updates: &[(&str, Option<String>)],
+) -> String {
+    let start = node.range().start;
+    let open_end = text[start..]
+        .find('>')
+        .map_or(node.range().end, |i| start + i + 1);
+    let self_closing = text[start..open_end].ends_with("/>");
+
+    let mut attributes = String::new();
+    for attribute in node.attributes() {
+        if updates.iter().any(|(name, _)| *name == attribute.name()) {
+            continue;
+        }
+        // もとの書き方（`r:id` のような接頭辞や引用符）をそのまま写す
+        attributes.push(' ');
+        attributes.push_str(&text[attribute.range()]);
+    }
+    for (name, value) in updates {
+        if let Some(value) = value {
+            attributes.push_str(&format!(r#" {name}="{}""#, escape(value)));
+        }
+    }
+
+    let tag = format!(
+        "<{}{attributes}{}>",
+        node.tag_name().name(),
+        if self_closing { "/" } else { "" }
+    );
+    let mut out = text.to_owned();
+    out.replace_range(start..open_end, &tag);
+    out
+}
+
+/// 子要素を、その要素の中身の先頭に入れる（`<x/>` のときは開き直す）。
+pub(crate) fn insert_first_child(text: &str, node: Node, content: &str) -> String {
+    let start = node.range().start;
+    let open_end = text[start..]
+        .find('>')
+        .map_or(node.range().end, |i| start + i + 1);
+    let open = &text[start..open_end];
+
+    let mut out = text.to_owned();
+    if let Some(without_slash) = open.strip_suffix("/>") {
+        let reopened = format!(
+            "{}>{content}</{}>",
+            without_slash.trim_end(),
+            node.tag_name().name()
+        );
+        out.replace_range(start..open_end, &reopened);
+    } else {
+        out.insert_str(open_end, content);
+    }
+    out
+}
+
+/// XML の属性値・テキストに入れられる形にする。
+pub(crate) fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}

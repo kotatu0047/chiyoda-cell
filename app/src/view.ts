@@ -46,6 +46,10 @@ export interface SheetView {
   cells: { row: number, col: number, value?: string | number | boolean, formula?: string, style?: number }[]
   /** [先頭行, 先頭列, 最終行, 最終列] */
   merges: [number, number, number, number][]
+  /** ウィンドウ枠の固定（[固定する行数, 固定する列数]） */
+  freeze?: [number, number]
+  /** シート見出しの色（`#rrggbb`） */
+  tabColor?: string
   images: ImageView[]
   warnings: string[]
 }
