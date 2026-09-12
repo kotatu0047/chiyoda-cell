@@ -3,10 +3,11 @@
 
 import type { History, WorkbookDiff } from './diff'
 import type { DrawingEdit } from './drawings'
+import type { SheetEdit, WorkbookEdit } from './sheets'
 import type { StructuralEdit } from './structural'
 import type { CellStyle, ViewData } from './view'
 
-export type { StructuralEdit }
+export type { SheetEdit, StructuralEdit, WorkbookEdit }
 
 export interface Opened {
   kind: 'xlsx' | 'sier'
@@ -40,9 +41,11 @@ export type CachedValue =
   | { type: 'number', value: number }
   | { type: 'bool', value: boolean }
 
-/** ひとまとまりの編集（行・列の増減 → セルの値 → 書式 の順に反映される） */
+/** ひとまとまりの編集（シート → 行・列の増減 → シートの設定 → セルの値 → 書式 → 図形 の順に反映される） */
 export interface Changes {
+  workbook: WorkbookEdit[]
   structural: StructuralEdit[]
+  sheets: SheetEdit[]
   cells: CellEdit[]
   styles: StyleEdit[]
   drawings: DrawingEdit[]

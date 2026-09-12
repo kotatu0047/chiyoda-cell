@@ -180,3 +180,46 @@ fn styles_and_rows_are_saved_together() {
     assert!(style.bold);
     assert_eq!(style.fill.as_deref(), Some("#fff2cc"));
 }
+
+/// 画面から届く JSON の形のまま、シートの操作までまとめて保存できる。
+#[test]
+fn changes_from_the_screen_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let xlsx = copy_sample(dir.path(), "diff-before.xlsx");
+
+    let changes: Changes = serde_json::from_str(
+        r#"{
+            "workbook": [
+                { "kind": "addSheet", "name": "新しいシート", "index": 1 },
+                { "kind": "renameSheet", "from": "旧仕様", "to": "旧仕様（保存用）" }
+            ],
+            "structural": [
+                { "sheet": "画面一覧", "shift": { "axis": "row", "at": 3, "count": 1, "insert": true } }
+            ],
+            "sheets": [
+                { "kind": "merge", "sheet": "画面一覧", "range": "B2:D2" },
+                { "kind": "resize", "sheet": "画面一覧", "axis": "row", "index": 3, "size": 48 },
+                { "kind": "resize", "sheet": "画面一覧", "axis": "column", "index": 2, "size": 180 }
+            ],
+            "cells": [
+                { "sheet": "画面一覧", "row": 3, "col": 0, "value": { "type": "text", "value": "SC-000" } }
+            ],
+            "styles": [],
+            "drawings": []
+        }"#,
+    )
+    .unwrap();
+
+    sier_app::save_edits(&xlsx, &changes, "").unwrap();
+
+    let view = sier_app::open(&xlsx).unwrap().view;
+    let names: Vec<&str> = view.sheets.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, vec!["画面一覧", "新しいシート", "旧仕様（保存用）"]);
+
+    let sheet = &view.sheets[0];
+    assert_eq!(sheet.merges, vec![[1, 1, 1, 3]]);
+    assert_eq!(sheet.row_heights.get(&3), Some(&48.0));
+    assert_eq!(sheet.column_widths.get(&2), Some(&180.0));
+    // 挿入した行に、画面で見えている位置のまま値が入る
+    assert_eq!(text_at(&view, "画面一覧", 3, 0).as_deref(), Some("SC-000"));
+}

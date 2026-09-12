@@ -25,8 +25,10 @@ use sier_diff::{WorkbookDiff, canonical_workbook, diff_workbooks};
 use sier_ooxml::Package;
 use sier_ooxml::drawing_edit::apply_drawing_edits;
 use sier_ooxml::edit::apply_edits;
+use sier_ooxml::sheet_edit::apply_sheet_edits;
 use sier_ooxml::structure::apply_structural;
 use sier_ooxml::style_write::apply_style_edits;
+use sier_ooxml::workbook_edit::apply_workbook_edits;
 use sier_render::View;
 use sier_store::{Store, default_author};
 
@@ -124,14 +126,15 @@ pub fn save_edits(path: &Path, changes: &Changes, message: &str) -> Result<SaveR
     })
 }
 
-/// 行や列の増減を先に反映してから、セルの値を書き換える。
-/// （画面で見えている位置は、行や列を動かした後のものなので、この順になる）
+/// 画面で見えている位置に合わせて、外側（シート・行）から順に反映する。
 fn apply_changes(package: &mut Package, changes: &Changes) -> Result<usize> {
+    let workbook = apply_workbook_edits(package, &changes.workbook)?;
     apply_structural(package, &changes.structural)?;
+    let sheets = apply_sheet_edits(package, &changes.sheets)?;
     let cells = apply_edits(package, &changes.cells)?;
     let styles = apply_style_edits(package, &changes.styles)?;
     let drawings = apply_drawing_edits(package, &changes.drawings)?;
-    Ok(cells + styles + drawings + changes.structural.len())
+    Ok(workbook + changes.structural.len() + sheets + cells + styles + drawings)
 }
 
 /// xlsx の履歴を取り始める。同じ場所に `.sier` を作り、今の内容を最初の版として保存する。

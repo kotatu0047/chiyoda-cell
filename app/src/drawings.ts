@@ -18,6 +18,16 @@ export type DrawingEdit =
   | { kind: 'move', sheet: string, id: number, anchor: AnchorInput }
   | { kind: 'setText', sheet: string, id: number, text: string }
   | { kind: 'delete', sheet: string, id: number }
+  | {
+    kind: 'setStyle'
+    sheet: string
+    id: number
+    /** `#rrggbb`、空文字は「なし」、省略は今のまま */
+    fill?: string
+    line?: string
+    /** 線の太さ（px） */
+    lineWidth?: number
+  }
   | { kind: 'insert', sheet: string, shape: { preset: string, text: string, anchor: AnchorInput } }
 
 /** Univer の画像 ID（`shape-12`）と、xlsx の図形番号との行き来 */

@@ -5,8 +5,10 @@ use sier_diff::WorkbookDiff;
 use sier_diff::diff::Summary;
 use sier_ooxml::drawing_edit::DrawingEdit;
 use sier_ooxml::edit::CellEdit;
+use sier_ooxml::sheet_edit::SheetEdit;
 use sier_ooxml::structure::StructuralEdit;
 use sier_ooxml::style_write::StyleEdit;
+use sier_ooxml::workbook_edit::WorkbookEdit;
 use sier_render::View;
 
 #[derive(Debug, Serialize)]
@@ -73,12 +75,21 @@ impl RevisionInfo {
     }
 }
 
-/// 画面でのひとまとまりの編集。行や列の増減を先に、セルの値を後に反映する。
+/// 画面でのひとまとまりの編集。
+///
+/// シートの増減 → 行や列の増減 → シートの設定 → セルの値 → 見た目 → 図形、の順に反映する。
+/// （画面で見えている位置は、シートや行を動かした後のものなので、この順になる）
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changes {
+    /// シートの追加・削除・名前の変更・並べ替え
+    #[serde(default)]
+    pub workbook: Vec<WorkbookEdit>,
     #[serde(default)]
     pub structural: Vec<StructuralEdit>,
+    /// セルの結合、行の高さ・列の幅
+    #[serde(default)]
+    pub sheets: Vec<SheetEdit>,
     #[serde(default)]
     pub cells: Vec<CellEdit>,
     #[serde(default)]
@@ -89,7 +100,9 @@ pub struct Changes {
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.structural.is_empty()
+        self.workbook.is_empty()
+            && self.structural.is_empty()
+            && self.sheets.is_empty()
             && self.cells.is_empty()
             && self.styles.is_empty()
             && self.drawings.is_empty()

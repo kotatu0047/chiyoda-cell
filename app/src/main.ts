@@ -15,6 +15,7 @@ import { isUnsavable, labelFor, touchedCells } from './unsupported'
 import { close as closeDialog, showMergeDialog, type Choice } from './merge'
 import { createSource, type CachedValue, type CellEdit, type ConflictCopy, type Opened, type ShareResult, type Source, type SyncChange } from './source'
 import { anchorFrom, imageId, PRESETS, shapeIdOf, toAnchor, type DrawingEdit } from './drawings'
+import { keyOf, sheetNames, shiftPendingSheetEdits, toSheetChange, type SheetEdit, type SheetNames, type WorkbookEdit } from './sheets'
 import { shiftPendingEdits, toStructuralEdit, type StructuralEdit } from './structural'
 import { fromStyleData } from './styles'
 import type { ViewData } from './view'
@@ -41,6 +42,12 @@ interface State {
   edits: Map<string, CellEdit>
   /** まだ保存していない行・列の増減（操作した順） */
   structural: StructuralEdit[]
+  /** まだ保存していないセルの結合・行の高さ・列の幅（キーは sheets.ts の keyOf） */
+  sheets: Map<string, SheetEdit>
+  /** まだ保存していないシートの増減・名前の変更（操作した順） */
+  workbook: WorkbookEdit[]
+  /** シートの名前と並び（追加や名前の変更を追いかける） */
+  names: SheetNames
   /** 書式を見直すセル（キーは シート名,行,列） */
   styleDirty: Set<string>
   /** まだ保存していない図形の編集（キーは 種類,シート名,図形番号） */
@@ -75,6 +82,9 @@ async function main() {
     univer: null,
     edits: new Map(),
     structural: [],
+    sheets: new Map(),
+    workbook: [],
+    names: sheetNames(opened.view.sheets),
     styleDirty: new Set(),
     drawings: new Map(),
     conflicts: [],
@@ -159,7 +169,11 @@ function renderToolbar() {
     )
   }
   if (state.source.isDesktop && state.path) {
-    toolbar.append(button('図形を追加', addShape), button('図形の文字', editShapeText))
+    toolbar.append(
+      button('図形を追加', addShape),
+      button('図形の文字', editShapeText),
+      button('図形の色', editShapeStyle),
+    )
   }
   if (state.source.isDesktop && state.history) {
     toolbar.append(
@@ -192,13 +206,15 @@ function renderToolbar() {
   if (state.edits.size > 0) pending.push(`${state.edits.size} セル`)
   if (state.styleDirty.size > 0) pending.push(`書式 ${state.styleDirty.size} セル`)
   if (state.structural.length > 0) pending.push(`行・列の増減 ${state.structural.length} 件`)
+  if (state.sheets.size > 0) pending.push(`結合・行列の大きさ ${state.sheets.size} 件`)
+  if (state.workbook.length > 0) pending.push(`シートの操作 ${state.workbook.length} 件`)
   if (state.drawings.size > 0) pending.push(`図形 ${state.drawings.size} 件`)
   if (pending.length > 0) {
     toolbar.append(label(`未保存の変更 ${pending.join('、')}`))
   }
   if (state.unsavable.size > 0) {
     toolbar.append(
-      label(`保存できない編集: ${[...state.unsavable].join('、')}（保存されるのは値・数式・書式・行列の増減です）`),
+      label(`保存できない編集: ${[...state.unsavable].join('、')}（保存されるのは値・数式・書式・行列の増減・セルの結合・シートの操作・図形です）`),
     )
   }
   // 出すものが何も無ければ、場所を取らないように隠す
@@ -326,6 +342,49 @@ async function editShapeText() {
   note('図形の文字を変えました。保存すると画面にも出ます')
 }
 
+/// 選んでいる図形の塗りと線の色を変える。
+async function editShapeStyle() {
+  const target = selectedShape()
+  if (!target) {
+    note('先に図形を選んでください')
+    return
+  }
+  const { sheet, id } = target
+
+  // 空のまま OK を押すと「なし」（塗らない・線を引かない）、取り消すと今のまま
+  const fill = prompt('塗りの色（#rrggbb、空で「なし」、取り消しで今のまま）', '#ffd966')
+  const line = prompt('線の色（#rrggbb、空で「なし」、取り消しで今のまま）', '#c00000')
+  const width = prompt('線の太さ（px、空で今のまま）', '')
+  if (fill === null && line === null && !width) return
+
+  state.drawings.set(`setStyle,${sheet},${id}`, {
+    kind: 'setStyle',
+    sheet,
+    id,
+    ...(fill === null ? {} : { fill: normalizeColor(fill) }),
+    ...(line === null ? {} : { line: normalizeColor(line) }),
+    ...(width ? { lineWidth: Number(width) } : {}),
+  })
+  renderToolbar()
+  note('図形の色を変えました。保存すると画面にも出ます')
+}
+
+/// 今選んでいる図形（シート名と図形番号）。
+function selectedShape(): { sheet: string, id: number } | null {
+  const worksheet = currentApi?.getActiveWorkbook()?.getActiveSheet()
+  const images = worksheet?.getActiveImages() ?? []
+  if (!worksheet || images.length === 0) return null
+  const id = shapeIdOf(images[0].getId())
+  return id === null ? null : { sheet: worksheet.getSheetName(), id }
+}
+
+/// `ffd966` のように # を落として書かれても受け取れるようにする。
+function normalizeColor(text: string): string {
+  const value = text.trim()
+  if (value === '') return ''
+  return value.startsWith('#') ? value : `#${value}`
+}
+
 /// 位置は後ろの setColumn などで入れるので、ここでは空の形だけ用意する。
 function emptyTransform() {
   const point = { column: 0, columnOffset: 0, row: 0, rowOffset: 0 }
@@ -346,6 +405,8 @@ function label(text: string): HTMLElement {
 function hasChanges(): boolean {
   return state.edits.size > 0
     || state.structural.length > 0
+    || state.sheets.size > 0
+    || state.workbook.length > 0
     || state.styleDirty.size > 0
     || state.drawings.size > 0
 }
@@ -359,7 +420,9 @@ async function saveEdits() {
   }
   const message = state.history ? prompt('この保存のメモ（任意）', '') ?? '' : ''
   const changes = {
+    workbook: state.workbook,
     structural: state.structural,
+    sheets: [...state.sheets.values()],
     cells: [...state.edits.values()],
     styles: styleEdits(),
     drawings: [...state.drawings.values()],
@@ -367,6 +430,8 @@ async function saveEdits() {
   const result = await state.source.saveEdits(state.path, changes, message)
   state.edits.clear()
   state.structural = []
+  state.sheets.clear()
+  state.workbook = []
   state.styleDirty.clear()
   state.drawings.clear()
 
@@ -445,8 +510,11 @@ async function render() {
   }
 
   const diff = state.highlight ? state.diff : null
+  state.names = sheetNames(state.view.sheets)
   state.edits.clear()
   state.structural = []
+  state.sheets.clear()
+  state.workbook = []
   state.styleDirty.clear()
   state.drawings.clear()
   state.unsavable.clear()
@@ -519,16 +587,25 @@ async function render() {
 
 /// セルの編集を拾って覚えておく（保存するまでファイルには書かない）。
 function watchEdits(univerAPI: FUniver, workbook: ReturnType<FUniver['getActiveWorkbook']>) {
-  const sheetName = (subUnitId: string) =>
-    state.view.sheets[Number(subUnitId.replace('sheet-', ''))]?.name
+  const sheetName = (subUnitId: string) => state.names.byId.get(subUnitId)
 
   univerAPI.addEvent(univerAPI.Event.CommandExecuted, (event) => {
     // 行・列の増減
     const structural = toStructuralEdit(event.id, event.params, sheetName)
     if (structural) {
       state.structural.push(structural)
-      // 先に書き換えたセルの位置も、増減に合わせてずらす
+      // 先に書き換えたセルや結合の位置も、増減に合わせてずらす
       shiftPendingEdits(state.edits, structural)
+      shiftPendingSheetEdits(state.sheets, structural)
+      renderToolbar()
+      return
+    }
+
+    // セルの結合、行の高さ・列の幅、シートそのものの操作
+    const change = toSheetChange(event.id, event.params, state.names)
+    if (change) {
+      for (const edit of change.sheets) state.sheets.set(keyOf(edit), edit)
+      state.workbook.push(...change.workbook)
       renderToolbar()
       return
     }

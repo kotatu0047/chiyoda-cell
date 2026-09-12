@@ -1,7 +1,7 @@
 // まだファイルに保存できない編集を見分ける。
 //
 // 画面の操作（コマンド）ではなく、実際にデータを変える「ミューテーション」で見る。
-// 保存できるのは、セルの値・数式・書式と、行や列の増減。
+// 保存できるのは、セルの値・数式・書式、行や列の増減、セルの結合と大きさ、シートの操作。
 
 /** 保存できるミューテーション */
 const SAVABLE = new Set([
@@ -14,6 +14,16 @@ const SAVABLE = new Set([
   'sheet.mutation.remove-rows',
   'sheet.mutation.insert-col',
   'sheet.mutation.remove-col',
+  // セルの結合、行の高さ・列の幅
+  'sheet.mutation.add-worksheet-merge',
+  'sheet.mutation.remove-worksheet-merge',
+  'sheet.mutation.set-worksheet-row-height',
+  'sheet.mutation.set-worksheet-col-width',
+  // シートそのものの操作
+  'sheet.mutation.insert-sheet',
+  'sheet.mutation.remove-sheet',
+  'sheet.mutation.set-worksheet-name',
+  'sheet.mutation.set-worksheet-order',
   // 画面の見え方だけのもの（ファイルには関係しない）
   'sheet.mutation.empty',
   'sheet.mutation.mark-dirty-filter-change',
@@ -21,26 +31,18 @@ const SAVABLE = new Set([
 
 /** よくある操作の日本語名 */
 const LABELS: Record<string, string> = {
-  'sheet.mutation.add-worksheet-merge': 'セルの結合',
-  'sheet.mutation.remove-worksheet-merge': '結合の解除',
   'sheet.mutation.move-range': 'セルの移動',
   'sheet.mutation.move-rows': '行の移動',
   'sheet.mutation.move-columns': '列の移動',
   'sheet.mutation.reorder-range': '並べ替え',
-  'sheet.mutation.set-worksheet-row-height': '行の高さ',
   'sheet.mutation.set-worksheet-row-auto-height': '行の高さ',
   'sheet.mutation.set-worksheet-row-is-auto-height': '行の高さ',
-  'sheet.mutation.set-worksheet-col-width': '列の幅',
   'sheet.mutation.set-col-data': '列の設定',
   'sheet.mutation.set-row-data': '行の設定',
   'sheet.mutation.set-col-hidden': '列の非表示',
   'sheet.mutation.set-col-visible': '列の再表示',
   'sheet.mutation.set-row-hidden': '行の非表示',
   'sheet.mutation.set-row-visible': '行の再表示',
-  'sheet.mutation.insert-sheet': 'シートの追加',
-  'sheet.mutation.remove-sheet': 'シートの削除',
-  'sheet.mutation.set-worksheet-name': 'シート名の変更',
-  'sheet.mutation.set-worksheet-order': 'シートの並べ替え',
   'sheet.mutation.set-worksheet-hidden': 'シートの非表示',
   'sheet.mutation.set-tab-color': 'シートの色',
   'sheet.mutation.set-frozen': 'ウィンドウ枠の固定',

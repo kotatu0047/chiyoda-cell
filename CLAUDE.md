@@ -27,7 +27,7 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
 
 | 場所 | 中身 |
 |------|------|
-| `crates/sier-ooxml` | xlsx の読み書き。保持型ラウンドトリップ、図形（DrawingML）、書式、編集（値・行列・書式・図形） |
+| `crates/sier-ooxml` | xlsx の読み書き。保持型ラウンドトリップ、図形（DrawingML）、書式、編集（値・行列・結合・行の高さ・列の幅・シート・書式・図形） |
 | `crates/sier-render` | 図形の SVG 化と、表示用データ（JSON）の作成 |
 | `crates/sier-diff` | 正規化テキストへの投影と、版どうしの差分 |
 | `crates/sier-store` | `.sier`（履歴つき単一ファイル）の読み書き |
