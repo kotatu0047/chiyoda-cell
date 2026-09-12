@@ -15,6 +15,8 @@ src-tauri/gen/schemas/
 samples/private/
 # テスト実行時に生成される出力
 test-output/
+# コマンドが書き出す画面用データ
+app/data/
 
 # Office の一時ファイル（Excel でサンプルを開いている間に作られる）
 ~$*

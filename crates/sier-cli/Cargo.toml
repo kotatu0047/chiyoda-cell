@@ -1,0 +1,20 @@
+[package]
+name = "sier-cli"
+version = "0.1.0"
+description = "千代田セルのコマンド（表示データの書き出し・保存・履歴・差分）"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sier"
+path = "src/main.rs"
+
+[dependencies]
+sier-ooxml.workspace = true
+sier-render = { path = "../sier-render" }
+sier-diff = { path = "../sier-diff" }
+sier-store = { path = "../sier-store" }
+serde_json.workspace = true
+serde.workspace = true
+clap = { version = "4", features = ["derive"] }

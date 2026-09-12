@@ -22,7 +22,119 @@ body {
   color: #b45309;
 }
 
-#app {
+#main {
   flex: 1;
   min-height: 0;
+  display: flex;
+}
+
+#app {
+  flex: 1;
+  min-width: 0;
+}
+
+#panel {
+  width: 300px;
+  overflow-y: auto;
+  border-right: 1px solid #ddd;
+  background: #fafafa;
+  font-size: 12px;
+}
+
+#panel[hidden] {
+  display: none;
+}
+
+.panel-title {
+  padding: 8px 10px 4px;
+  font-weight: bold;
+  color: #333;
+}
+
+.revision,
+.change {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid #eee;
+  background: none;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.revision:hover,
+.change:hover {
+  background: #eef4ff;
+}
+
+.revision.selected {
+  background: #e3edff;
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.revision-head {
+  color: #555;
+}
+
+.revision-message {
+  margin: 2px 0;
+}
+
+.revision-sub {
+  color: #777;
+  font-size: 11px;
+}
+
+.toggle {
+  display: block;
+  padding: 8px 10px;
+  color: #333;
+  cursor: pointer;
+}
+
+.changes-sheet {
+  padding: 6px 10px 2px;
+  color: #555;
+  background: #f0f0f0;
+}
+
+.changes-empty {
+  padding: 6px 10px;
+  color: #777;
+}
+
+.change {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.change-row {
+  flex: none;
+  width: 52px;
+  color: #888;
+  font-size: 11px;
+}
+
+.change-text {
+  word-break: break-all;
+}
+
+.change-text ins {
+  background: #cdf0d5;
+  text-decoration: none;
+}
+
+.change-text del {
+  background: #ffd3cf;
+}
+
+.change-insert .change-row {
+  color: #15803d;
+}
+
+.change-delete .change-row {
+  color: #b91c1c;
 }

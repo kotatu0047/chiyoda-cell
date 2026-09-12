@@ -1,35 +1,76 @@
-// 試作: Rust で xlsx から作った表示用データ（JSON）を読み、Univer でシートを表示する。
-// 図形は SVG 画像として、動かせない（読み取り専用の）浮動画像でシートの上に置く。
+// 試作: Rust の `sier` コマンドが書き出したデータを読み、Univer でシートと履歴を表示する。
+//
+// - 図形は SVG 画像として、動かせない（読み取り専用の）浮動画像でシートの上に置く
+// - 版を選ぶとその版を表示し、親の版からの変更をセルの色と一覧で示す
 
-import type { IWorkbookData, IWorksheetData } from '@univerjs/core'
-import { BooleanNumber, LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
+import { LocaleType, mergeLocales, Univer, UniverInstanceType } from '@univerjs/core'
 import { FUniver } from '@univerjs/core/facade'
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import sheetsCoreJaJP from '@univerjs/preset-sheets-core/locales/ja-JP'
 import { UniverSheetsDrawingPreset } from '@univerjs/preset-sheets-drawing'
 import sheetsDrawingJaJP from '@univerjs/preset-sheets-drawing/locales/ja-JP'
-import { styleId, toStyleData } from './styles'
-import type { SheetView, ViewData } from './view'
+import type { History, WorkbookDiff } from './diff'
+import { renderHistory } from './history'
+import type { ViewData } from './view'
+import { sheetId, toWorkbookData } from './workbook'
 import '@univerjs/preset-sheets-core/lib/index.css'
 import '@univerjs/preset-sheets-drawing/lib/index.css'
 
 const status = document.getElementById('status')!
+const panel = document.getElementById('panel')!
+const container = document.getElementById('app')!
+
+interface State {
+  history: History | null
+  revision: number | null
+  highlight: boolean
+  view: ViewData
+  diff: WorkbookDiff | null
+  univer: Univer | null
+}
+
+const params = new URLSearchParams(location.search)
+const state: State = {
+  history: null,
+  revision: null,
+  highlight: true,
+  view: { styles: [], sheets: [] },
+  diff: null,
+  univer: null,
+}
 
 async function main() {
-  const params = new URLSearchParams(location.search)
-  const file = params.get('view') ?? 'shapes-demo.json'
-  // 確認用: ?zoom=1.5 で拡大表示
-  const zoom = Number(params.get('zoom') ?? '1')
-  const response = await fetch(`/${file}`)
-  if (!response.ok) {
-    throw new Error(`${file} を読めません（${response.status}）`)
+  const file = params.get('view')
+  if (file) {
+    // 1 つのファイルだけを見るとき（履歴なし）
+    state.view = await load<ViewData>(file)
+    panel.hidden = true
+    await render()
+    return
   }
-  const view: ViewData = await response.json()
+
+  state.history = await load<History>('revisions.json')
+  await select(state.history.revisions[0].id)
+}
+
+async function select(revision: number) {
+  const history = state.history!
+  const info = history.revisions.find(r => r.id === revision)!
+  state.revision = revision
+  state.view = await load<ViewData>(`view-${revision}.json`)
+  state.diff = info.parent === null ? null : await load<WorkbookDiff>(`diff-${info.parent}-${revision}.json`)
+  await render()
+}
+
+async function render() {
+  state.univer?.dispose()
+  container.replaceChildren()
 
   const univer = new Univer({
     locale: LocaleType.JA_JP,
     locales: { [LocaleType.JA_JP]: mergeLocales(sheetsCoreJaJP, sheetsDrawingJaJP) },
   })
+  state.univer = univer
   const presets = [UniverSheetsCorePreset({ container: 'app' }), UniverSheetsDrawingPreset()]
   for (const plugin of presets.flatMap(p => p.plugins)) {
     if (!plugin) continue
@@ -37,16 +78,17 @@ async function main() {
     else univer.registerPlugin(plugin)
   }
 
-  univer.createUnit(UniverInstanceType.UNIVER_SHEET, toWorkbookData(view))
+  const diff = state.highlight ? state.diff : null
+  univer.createUnit(UniverInstanceType.UNIVER_SHEET, toWorkbookData(state.view, diff))
   const univerAPI = FUniver.newAPI(univer)
   const workbook = univerAPI.getActiveWorkbook()!
 
-  let total = 0
+  let images = 0
   const warnings: string[] = []
-  for (const [index, sheet] of view.sheets.entries()) {
+  for (const [index, sheet] of state.view.sheets.entries()) {
     const worksheet = workbook.getSheetBySheetId(sheetId(index))
     if (!worksheet) continue
-    const images = await Promise.all(sheet.images.map(image =>
+    const built = await Promise.all(sheet.images.map(image =>
       worksheet.newOverGridImage()
         .setSource(image.src, univerAPI.Enum.ImageSourceType.BASE64)
         .setColumn(image.col)
@@ -58,15 +100,41 @@ async function main() {
         .buildAsync(),
     ))
     // xlsx の図形は Univer では編集できないので、動かせないようにしておく
-    for (const image of images) image.allowTransform = false
-    if (images.length > 0) worksheet.insertImages(images)
-    // 描画の準備が終わる前に拡大すると無視されるので、少し待つ（確認用の機能なので簡易的に）
-    if (zoom !== 1) setTimeout(() => worksheet.zoom(zoom), 500)
-    total += images.length
+    for (const image of built) image.allowTransform = false
+    if (built.length > 0) worksheet.insertImages(built)
+    images += built.length
     warnings.push(...sheet.warnings.map(w => `${sheet.name}: ${w}`))
   }
 
-  status.textContent = `${file} — シート ${view.sheets.length} 枚、図形・画像 ${total} 個（読み取り専用）`
+  if (state.history) {
+    renderHistory(panel, state.history, state.revision!, state.highlight, state.diff, {
+      onSelect: revision => void select(revision),
+      onToggleHighlight: (enabled) => {
+        state.highlight = enabled
+        void render()
+      },
+      onSelectCell: (sheetName, row, col) => {
+        const target = workbook.getSheetByName(sheetName)
+        if (!target) return
+        target.activate()
+        target.getRange(row, col).activate()
+      },
+    })
+  }
+
+  showStatus(images, warnings)
+}
+
+function showStatus(images: number, warnings: string[]) {
+  const parts = [`シート ${state.view.sheets.length} 枚`, `図形・画像 ${images} 個（読み取り専用）`]
+  if (state.revision !== null) parts.unshift(`版 ${state.revision}`)
+  const summary = state.diff?.summary
+  if (summary) {
+    parts.push(
+      `前の版から +${summary.addedLines} / -${summary.removedLines} 行、${summary.changedCells} セル変更`,
+    )
+  }
+  status.textContent = parts.join(' ／ ')
   if (warnings.length > 0) {
     const span = document.createElement('span')
     span.className = 'warning'
@@ -75,62 +143,12 @@ async function main() {
   }
 }
 
-function sheetId(index: number): string {
-  return `sheet-${index}`
-}
-
-function toWorkbookData(view: ViewData): Partial<IWorkbookData> {
-  const sheets: Record<string, Partial<IWorksheetData>> = {}
-  view.sheets.forEach((sheet, index) => {
-    sheets[sheetId(index)] = toWorksheetData(sheet, sheetId(index))
-  })
-  const styles = Object.fromEntries(view.styles.map((style, index) => [styleId(index), toStyleData(style)]))
-  return {
-    id: 'workbook',
-    name: 'chiyoda',
-    locale: LocaleType.JA_JP,
-    styles,
-    sheetOrder: Object.keys(sheets),
-    sheets,
+async function load<T>(file: string): Promise<T> {
+  const response = await fetch(`/${file}`)
+  if (!response.ok) {
+    throw new Error(`${file} を読めません（${response.status}）。sier コマンドで書き出しましたか？`)
   }
-}
-
-function toWorksheetData(sheet: SheetView, id: string): Partial<IWorksheetData> {
-  const cellData: Record<number, Record<number, { v?: string | number | boolean, s?: string }>> = {}
-  for (const cell of sheet.cells) {
-    (cellData[cell.row] ??= {})[cell.col] = {
-      v: cell.value,
-      // 書式の指定が無いセルも、標準の書式（x0 = 游ゴシックなど）で表示する
-      s: styleId(cell.style ?? 0),
-    }
-  }
-  const columnData: Record<string, { w?: number, s?: string }> = {}
-  for (const [col, w] of Object.entries(sheet.columnWidths)) (columnData[col] ??= {}).w = w
-  for (const [col, s] of Object.entries(sheet.columnStyles)) (columnData[col] ??= {}).s = styleId(s)
-  const rowData: Record<string, { h?: number, ia?: BooleanNumber, s?: string }> = {}
-  // ia = 自動の高さ調整をしない（xlsx の行高をそのまま使う）
-  for (const [row, h] of Object.entries(sheet.rowHeights)) rowData[row] = { h, ia: BooleanNumber.FALSE }
-  for (const [row, s] of Object.entries(sheet.rowStyles)) (rowData[row] ??= {}).s = styleId(s)
-  return {
-    id,
-    name: sheet.name,
-    hidden: sheet.hidden ? BooleanNumber.TRUE : BooleanNumber.FALSE,
-    // 値の無いセルは、ワークシートの既定の書式（標準の書式）で表示する
-    defaultStyle: styleId(0),
-    rowCount: sheet.rowCount,
-    columnCount: sheet.columnCount,
-    defaultColumnWidth: sheet.defaultColumnWidth,
-    defaultRowHeight: sheet.defaultRowHeight,
-    cellData,
-    columnData,
-    rowData,
-    mergeData: sheet.merges.map(([startRow, startColumn, endRow, endColumn]) => ({
-      startRow,
-      startColumn,
-      endRow,
-      endColumn,
-    })),
-  }
+  return response.json() as Promise<T>
 }
 
 main().catch((error: unknown) => {

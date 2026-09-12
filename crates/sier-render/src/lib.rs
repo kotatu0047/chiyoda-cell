@@ -4,9 +4,11 @@
 //! 読み取り専用で表示する（計画書 §10.3）。
 
 mod grid;
+mod preview;
 mod svg;
 mod text;
 mod view;
 
 pub use grid::SheetGrid;
+pub use preview::render_preview_html;
 pub use view::{BorderSide, Borders, CellStyle, CellView, ImageView, SheetView, View, build_view};

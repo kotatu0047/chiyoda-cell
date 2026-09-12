@@ -1,30 +1,13 @@
-//! xlsx の 1 枚目のシートを、Univer を使わずに HTML で表示する（図形の見た目の確認用）。
-//! あわせて Univer 用の表示データ（JSON）も書き出す。
+//! Univer を使わずに、シートの見た目をざっくり HTML で確認するための出力。
 //!
-//! ```text
-//! cargo run -p sier-render --example preview -- samples/shapes-demo.xlsx test-output/shapes-demo
-//! # → test-output/shapes-demo.html と test-output/shapes-demo.json
-//! ```
+//! セルの書式は反映しない（図形の位置と、値の確認が目的）。
 
 use std::fmt::Write as _;
 
-use sier_ooxml::Package;
-use sier_render::build_view;
+use crate::View;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [input, output] = args.as_slice() else {
-        eprintln!("使い方: preview <入力.xlsx> <出力先（拡張子なし）>");
-        std::process::exit(1);
-    };
-
-    let package = Package::from_bytes(std::fs::read(input)?)?;
-    let view = build_view(&package)?;
-    if let Some(parent) = std::path::Path::new(output).parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(format!("{output}.json"), serde_json::to_string(&view)?)?;
-
+/// 1 枚目のシートを HTML にする。
+pub fn render_preview_html(view: &View) -> String {
     let sheet = &view.sheets[0];
     let col_left = |col: u32| -> f64 {
         (0..col)
@@ -92,16 +75,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     html.push_str("</div>");
-    std::fs::write(format!("{output}.html"), html)?;
 
-    println!(
-        "{}: 図形 {} 個、警告 {} 件",
-        sheet.name,
-        sheet.images.len(),
-        sheet.warnings.len()
-    );
-    for w in &sheet.warnings {
-        println!("  警告: {w}");
-    }
-    Ok(())
+    html
 }

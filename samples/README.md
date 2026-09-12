@@ -8,8 +8,8 @@
 | `samples/` 直下・任意のサブフォルダ | 公開してよいファイル（自作のテスト用ブックなど） | コミットされる |
 | `samples/private/` | 実案件の仕様書など機密の可能性があるファイル | **コミットされない**（`.gitignore` 済み） |
 
-Excel で開いて壊れていないかを目視確認したいときは:
+中身を画面で確認したいときは:
 
 ```sh
-cargo run -p sier-ooxml --example roundtrip -- samples/private/基本設計書.xlsx test-output/基本設計書.xlsx
+cargo run -p sier-cli -- view samples/private/基本設計書.xlsx --out test-output/基本設計書
 ```

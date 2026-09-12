@@ -27,7 +27,21 @@ pub struct SheetDiff {
     /// `common`（両方にある） / `added`（新しい版だけ） / `removed`（古い版だけ）
     pub status: &'static str,
     pub lines: Vec<LineDiff>,
+    /// 新しい版のどのセルが変わったか（グリッド上での色付け用）
+    pub changed_cells: Vec<ChangedCell>,
+    /// 新しい版では消えている、古い版の行番号
+    pub removed_rows: Vec<u32>,
     pub summary: Summary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedCell {
+    /// 新しい版での行（0 始まり）
+    pub row: u32,
+    pub col: u32,
+    /// `changed`（書き換え） / `added`（行ごと追加）
+    pub kind: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +114,8 @@ fn diff_sheet(
     let diff = TextDiff::from_slices(&old_texts, &new_texts);
 
     let mut lines = Vec::new();
+    let mut changed_cells = Vec::new();
+    let mut removed_rows = Vec::new();
     let mut summary = Summary::default();
     for op in diff.ops() {
         let (old_range, new_range) = (op.old_range(), op.new_range());
@@ -112,12 +128,14 @@ fn diff_sheet(
             similar::DiffTag::Delete => {
                 for line in &old[old_range] {
                     summary.removed_lines += 1;
+                    removed_rows.push(line.row);
                     lines.push(whole_line(line, "delete"));
                 }
             }
             similar::DiffTag::Insert => {
                 for line in &new[new_range] {
                     summary.added_lines += 1;
+                    changed_cells.extend(cells_of(line, "added"));
                     lines.push(whole_line(line, "insert"));
                 }
             }
@@ -129,14 +147,23 @@ fn diff_sheet(
                     let line = replaced_line(o, n);
                     summary.changed_lines += 1;
                     summary.changed_cells += line.cells.len();
+                    changed_cells.extend(line.cells.iter().filter(|c| c.after.is_some()).map(
+                        |c| ChangedCell {
+                            row: n.row,
+                            col: c.col,
+                            kind: "changed",
+                        },
+                    ));
                     lines.push(line);
                 }
                 for line in &old[old_range.start + pairs..old_range.end] {
                     summary.removed_lines += 1;
+                    removed_rows.push(line.row);
                     lines.push(whole_line(line, "delete"));
                 }
                 for line in &new[new_range.start + pairs..new_range.end] {
                     summary.added_lines += 1;
+                    changed_cells.extend(cells_of(line, "added"));
                     lines.push(whole_line(line, "insert"));
                 }
             }
@@ -147,8 +174,21 @@ fn diff_sheet(
         name: name.to_owned(),
         status,
         lines,
+        changed_cells,
+        removed_rows,
         summary,
     }
+}
+
+fn cells_of(line: &CanonicalLine, kind: &'static str) -> Vec<ChangedCell> {
+    line.cells
+        .iter()
+        .map(|c| ChangedCell {
+            row: line.row,
+            col: c.col,
+            kind,
+        })
+        .collect()
 }
 
 fn equal_line(old: &CanonicalLine, new: &CanonicalLine) -> LineDiff {

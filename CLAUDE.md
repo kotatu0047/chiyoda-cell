@@ -29,15 +29,26 @@ Excel の上位互換を目指す、ローカルファーストのデスクト�
 |------|------|
 | `crates/sier-ooxml` | xlsx の読み書き。保持型ラウンドトリップ、図形（DrawingML）、書式 |
 | `crates/sier-render` | 図形の SVG 化と、表示用データ（JSON）の作成 |
+| `crates/sier-diff` | 正規化テキストへの投影と、版どうしの差分 |
+| `crates/sier-store` | `.sier`（履歴つき単一ファイル）の読み書き |
+| `crates/sier-cli` | コマンド `sier` |
 | `app/` | Univer での表示（Vite + TypeScript） |
 | `samples/` | 互換回帰セット。`make_shapes_sample` / `make_styles_sample` で生成できる |
 
 ### 動かし方
 
 ```sh
-cargo run -p sier-render --example preview -- samples/shapes-demo.xlsx test-output/shapes-demo
-cd app && npm run dev   # http://localhost:5173/?view=shapes-demo.json
+# 1 つの xlsx を見る
+cargo run -p sier-cli -- view samples/shapes-demo.xlsx --out app/data/shapes-demo
+cd app && npm run dev            # http://localhost:5173/?view=shapes-demo.json
+
+# 履歴つきで見る（保存 → 画面用データ → 表示）
+cargo run -p sier-cli -- save 作業.sier samples/diff-before.xlsx -m 初版
+cargo run -p sier-cli -- app 作業.sier --out app/data
+cd app && npm run dev            # http://localhost:5173/
 ```
+
+コマンドは `sier`（`crates/sier-cli`）に集約している。`view` / `save` / `log` / `export` / `diff` / `app`。
 
 開発は WSL 上。Windows 側のプログラム（ブラウザ、将来は Excel）は `powershell.exe` 経由で呼べる。
 

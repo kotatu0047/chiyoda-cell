@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 
-// 表示用データ（JSON）は Rust の preview で test-output/ に書き出したものを読む
+// 画面用データは `sier app` / `sier view` が data/ に書き出したものを読む
 export default defineConfig({
-  publicDir: '../test-output',
+  publicDir: 'data',
 })

@@ -10,7 +10,7 @@ pub mod diff;
 pub mod html;
 
 pub use canonical::{CanonicalSheet, canonical_workbook};
-pub use diff::{WorkbookDiff, diff_workbooks};
+pub use diff::{ChangedCell, SheetDiff, WorkbookDiff, diff_workbooks};
 pub use html::render_html;
 
 use sier_ooxml::{Package, Result};
